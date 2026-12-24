@@ -224,6 +224,92 @@ async def asset(req):
 for path in ["/", "/sample.mp4", "/poster.jpg"]:
     app.router.add_get(path, asset)
 app.router.add_get("/live", socket)
+
+
+async def guided(req):
+    if req.headers.get("Origin") != "http://" + req.host:
+        raise web.HTTPForbidden()
+    from adapt import Personal, sample_clip
+    import struct
+
+    loop = asyncio.get_running_loop()
+    ws = web.WebSocketResponse(max_msg_size=524288)
+    await ws.prepare(req)
+    person = Personal(net, grammar)
+    tracker = Stream()
+    frames = None
+    slots = build_slot_vocab(read_jsonl(ROOT / "data/tf4/grid_train.jsonl"))[0]
+    with FaceMesh(min_detection_confidence=0.4, min_tracking_confidence=0.4) as mesh:
+        await ws.send_json(dict(type="ready", slots=slots))
+        async for m in ws:
+            if m.type == WSMsgType.BINARY:
+                if len(m.data) < 5:
+                    break
+                timestamp = struct.unpack("<I", m.data[:4])[0]
+                obs = await asyncio.to_thread(tracker.track, mesh, m.data[4:])
+                if (
+                    obs is not None
+                    and frames is not None
+                    and timestamp < 3000
+                    and len(frames) < 100
+                ):
+                    frames.append((timestamp, obs[0], obs[1]))
+                await ws.send_json(dict(type="frame", box=obs[2] if obs else None))
+            elif m.type == WSMsgType.TEXT:
+                if m.data == "begin" and frames is None and person.pending is None:
+                    frames = []
+                elif m.data == "end" and frames is not None:
+                    arr, err = sample_clip(frames)
+                    frames = None
+                    if err:
+                        await ws.send_json(dict(type="retry", message=err))
+                    else:
+                        start = time.perf_counter()
+                        result = await loop.run_in_executor(worker, person.predict, arr)
+                        await ws.send_json(
+                            dict(
+                                type="result",
+                                **result,
+                                ms=round((time.perf_counter() - start) * 1000),
+                            )
+                        )
+                elif m.data == "discard":
+                    person.pending = None
+                    frames = None
+                    await ws.send_json(dict(type="discarded"))
+                elif m.data.startswith("accept ") and person.pending is not None:
+                    label = m.data[7:]
+                    words = label.split(" ")
+                    if (
+                        len(words) != 6
+                        or not all(w in s for w, s in zip(words, slots))
+                        or label in person.seen
+                    ):
+                        break
+                    start = time.perf_counter()
+                    await loop.run_in_executor(worker, person.learn, label)
+                    await ws.send_json(
+                        dict(
+                            type="accepted",
+                            shots=person.shots,
+                            count=len(person.samples),
+                            ms=round((time.perf_counter() - start) * 1000),
+                        )
+                    )
+                else:
+                    break
+            else:
+                break
+    return ws
+
+
+async def karaoke_page(req):
+    return web.FileResponse(HERE / "ktv.html", headers={"Cache-Control": "no-store"})
+
+
+app.router.add_get("/ktv", karaoke_page)
+app.router.add_get("/guided", guided)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)

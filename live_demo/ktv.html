@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  />
+  <title>KTV 跟读 · 唇语实验室</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f7fc;
+      color: #12203a;
+      font:
+        15px/1.5 "Segoe UI",
+        "Microsoft YaHei",
+        sans-serif;
+      --blue: #194fec;
+    }
+    header {
+      background: white;
+      border-bottom: 1px solid #dce3f2;
+    }
+    main,
+    header div {
+      width: min(1120px, 94%);
+      margin: auto;
+    }
+    header div,
+    .row,
+    .tools {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header div {
+      height: 62px;
+    }
+    a {
+      color: var(--blue);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 24px;
+    }
+    h2 {
+      font-size: 17px;
+    }
+    small,
+    label,
+    footer {
+      color: #566781;
+      font-size: 14px;
+    }
+    section {
+      background: white;
+      border: 1px solid #d8e1f2;
+      border-radius: 17px;
+      padding: 19px 22px;
+      margin-top: 16px;
+    }
+    .hero {
+      background: linear-gradient(120deg, #101e41, #153373);
+      color: white;
+      padding: 22px 26px;
+    }
+    .hero small,
+    .hero label {
+      color: #c9d9fa;
+    }
+    #cue {
+      font-size: 23px;
+      font-weight: bold;
+      color: #95e9ff;
+    }
+    #lyrics {
+      display: flex;
+      justify-content: space-evenly;
+      gap: 1.25vw;
+      align-items: center;
+      font-weight: 750;
+      font-size: clamp(20px, 3.55vw, 46px);
+      padding: 21px 0;
+      line-height: 1.35;
+    }
+    #lyrics span {
+      color: #f4f7ff;
+      display: inline-block;
+      position: relative;
+      transition: transform 0.1s;
+    }
+    #lyrics .on {
+      transform: translateY(-5px);
+      color: #fff;
+    }
+    #lyrics span:after {
+      content: attr(data-word);
+      white-space: nowrap;
+      position: absolute;
+      inset: 0;
+      color: #55f4cc;
+      clip-path: inset(0 var(--rest, 100%) 0 0);
+    }
+    #lyrics .on:before {
+      position: absolute;
+      content: "";
+      bottom: -4px;
+      height: 4px;
+      width: 100%;
+      background: #55f4cc;
+      border-radius: 9px;
+    }
+    #track {
+      background: #ffffff30;
+      border-radius: 9px;
+      overflow: hidden;
+      margin: 3px 0 16px;
+    }
+    #fill {
+      height: 6px;
+      background: #5becd7;
+      width: 0;
+    }
+    button {
+      border: 1px solid #ced8ee;
+      border-radius: 9px;
+      padding: 9px 16px;
+      cursor: pointer;
+      background: white;
+      color: #1748c8;
+      font:
+        600 14px "Segoe UI",
+        "Microsoft YaHei";
+    }
+    button.primary {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: white;
+    }
+    .hero .primary {
+      background: #64efd4;
+      color: #0a3156;
+      border: none;
+      font-size: 16px;
+      min-width: 136px;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    button:hover:not(:disabled) {
+      filter: brightness(0.94);
+    }
+    input {
+      accent-color: #20aa95;
+    }
+    #hint {
+      font-size: 15px;
+      color: #d2dff7;
+      margin-bottom: 14px;
+    }
+    .cols {
+      display: grid;
+      grid-template-columns: 34% 1fr;
+      gap: 16px;
+    }
+    .monitor {
+      position: relative;
+      overflow: hidden;
+      padding: 0;
+      background: #101c37;
+      min-height: 214px;
+    }
+    .monitor video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    #face {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      color: white;
+      background: #0a1639b8;
+      border-radius: 8px;
+      padding: 4px 10px;
+    }
+    #box {
+      position: absolute;
+      border: 2px solid #55f4cc;
+      border-radius: 4px;
+    }
+    #feedback {
+      padding: 12px 0;
+    }
+    .line {
+      display: grid;
+      grid-template-columns: 66px 1fr 60px;
+      align-items: center;
+      gap: 9px;
+      border-bottom: 1px solid #ebeff7;
+      padding: 10px 0;
+    }
+    .line b {
+      font-size: 18px;
+    }
+    .line em {
+      font-style: normal;
+      color: #b43126;
+      background: #ffedea;
+      border-radius: 4px;
+    }
+    .line strong {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .numbers {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 13px 0;
+    }
+    .numbers div {
+      background: #f4f7ff;
+      border-radius: 10px;
+      padding: 11px 16px;
+    }
+    .numbers b {
+      display: block;
+      font-size: 25px;
+      font-variant-numeric: tabular-nums;
+    }
+    .good {
+      color: #007764;
+    }
+    .bad {
+      color: #b43024;
+    }
+    details {
+      margin-top: 10px;
+      overflow: auto;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      text-align: left;
+    }
+    td,
+    th {
+      padding: 8px;
+      border-bottom: 1px solid #e3e8f2;
+    }
+    footer {
+      margin: 17px 0;
+    }
+    #count {
+      font-weight: 600;
+    }
+    #light {
+      color: #55f4cc;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 760px) {
+      .cols {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+      .monitor {
+        min-height: 180px;
+      }
+      section,
+      .hero {
+        padding: 14px;
+      }
+      .monitor {
+        padding: 0;
+      }
+      .numbers {
+        grid-template-columns: 1fr 1fr;
+      }
+      #lyrics {
+        font-size: clamp(15px, 4.3vw, 25px);
+        flex-wrap: wrap;
+        gap: 7px;
+      }
+      .line b {
+        font-size: 14px;
+      }
+      .line {
+        grid-template-columns: 48px 1fr 48px;
+        gap: 5px;
+      }
+      h1 {
+        font-size: 19px;
+      }
+      #cue {
+        font-size: 19px;
+      }
+      button {
+        padding: 8px 10px;
+      }
+      header div {
+        height: auto;
+        padding: 12px 0;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <a href="/">← 唇语实验室</a>
+      <h1>KTV 跟读与个人适配</h1>
+      <small>TF4 · CTC Viterbi</small>
+    </div>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="row">
+        <span id="cue" role="status">准备跟读</span
+        ><small id="counter">第 1 句</small>
+      </div>
+      <div id="lyrics"></div>
+      <div id="track"><div id="fill"></div></div>
+      <div id="hint">
+        请正对摄像头。倒数结束后，跟着高亮读六个英文单词，看到「停」就闭口。
+      </div>
+      <div class="row">
+        <div class="tools">
+          <button class="primary" id="go">开始跟读</button
+          ><button id="skip">换一句</button
+          ><button id="discard" hidden>我读错了 · 重试</button
+          ><button id="stop" hidden>暂停并关闭摄像头</button>
+        </div>
+        <label
+          ><input type="checkbox" id="auto" checked /> 连续跟读 · 结果展示 5
+          秒后自动采纳</label
+        >
+      </div>
+    </section>
+    <div class="cols">
+      <section class="monitor">
+        <video autoplay playsinline muted></video>
+        <div id="face">摄像头未开启</div>
+        <div id="box" hidden></div>
+      </section>
+      <section>
+        <div class="row">
+          <h2>同一句的两次预测</h2>
+          <small id="meta">原版与个人模型共用视频</small>
+        </div>
+        <div id="feedback"></div>
+        <small id="note"
+          >前 5
+          句用于首次适配。看到结果后，请只在自己读错或画面异常时丢弃，模型识别错也应保留。</small
+        >
+      </section>
+    </div>
+    <section>
+      <div class="row">
+        <h2>适配后对照</h2>
+        <div class="tools">
+          <button id="save" disabled>导出 CSV</button
+          ><button id="reset">重置个人模型</button>
+        </div>
+      </div>
+      <div class="numbers">
+        <div><small>已适配 / 有效句</small><b id="count">0 / 0</b></div>
+        <div><small>原版 WER</small><b id="base">—</b></div>
+        <div><small>个人 WER</small><b id="personal">—</b></div>
+        <div><small>WER 降低（百分点）</small><b id="gain">—</b></div>
+      </div>
+      <small id="summary"
+        >从第 6
+        句开始，比较两套模型在相同新句子上的词错率。正值表示改善。</small
+      >
+      <details open>
+        <summary>按已学习句数查看</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>已学习</th>
+              <th>评测句数</th>
+              <th>原版 WER</th>
+              <th>个人 WER</th>
+              <th>下降（百分点）</th>
+            </tr>
+          </thead>
+          <tbody id="groups"></tbody>
+        </table>
+      </details>
+      <details>
+        <summary>逐句记录</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>序号</th>
+              <th>参考句</th>
+              <th>原版</th>
+              <th>个人</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </details>
+    </section>
+    <footer>
+      每 5 句更新一次 Transformer 的
+      LayerNorm。先预测，再用确认的目标学习。无效录制不计分。视频仅在本机处理，不采集音频。特征与个人权重仅在连接期间留在内存，暂停保留，刷新或离开会清除。请先导出结果。
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      video = document.querySelector("video"),
+      canvas = document.createElement("canvas"),
+      ctx = canvas.getContext("2d");
+    const ws = new WebSocket("ws://" + location.host + "/guided"),
+      rows = [],
+      seen = new Set(),
+      timing = [470, 780, 1070, 1240, 1490, 1850, 2340];
+    let slots,
+      target = "",
+      state = "connecting",
+      cam = null,
+      token = 0,
+      started = 0,
+      seq = -1,
+      inflight = 0,
+      faceCount = 0,
+      busy = false,
+      shots = 0,
+      pending = null,
+      discarded = 0,
+      rejected = 0,
+      paused = false;
+    const pct = (x) => (100 * x).toFixed(1) + "%";
+    function err(a, b) {
+      const x = a.split(" "),
+        y = b.trim() ? b.trim().split(/\s+/) : [];
+      let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+      x.forEach((word, i) => {
+        const cur = [i + 1];
+        y.forEach((v, j) =>
+          cur.push(
+            Math.min(prev[j] + Number(word !== v), prev[j + 1] + 1, cur[j] + 1),
+          ),
+        );
+        prev = cur;
+      });
+      return prev[y.length];
+    }
+    function ui(s, title, hint) {
+      state = s;
+      if (s !== "recording") $("cue").style.color = "";
+      $("cue").textContent = title;
+      $("hint").textContent = hint;
+      $("go").hidden = !["idle", "review", "between", "retry"].includes(s);
+      $("go").textContent =
+        s === "review"
+          ? "采纳本句"
+          : s === "retry"
+            ? "重读本句"
+            : rows.length
+              ? "继续跟读"
+              : "开始跟读";
+      $("skip").hidden = !["idle", "between", "retry"].includes(s);
+      $("discard").hidden = s !== "review";
+      $("stop").hidden = !cam;
+      $("reset").disabled = ["learning", "decoding"].includes(s);
+      $("counter").textContent =
+        "第 " + (rows.length + 1) + " 句 · " + shots + "-shot";
+    }
+    function promptNew() {
+      let text;
+      do {
+        text = slots
+          .map((words) => words[Math.floor(Math.random() * words.length)])
+          .join(" ");
+      } while (seen.has(text) || text === target);
+      target = text;
+      $("lyrics").replaceChildren(
+        ...text.split(" ").map((w) => {
+          const node = document.createElement("span");
+          node.textContent = node.dataset.word = w;
+          return node;
+        }),
+      );
+      draw(0);
+    }
+    function draw(t) {
+      $("cue").style.color =
+        t >= 2340 ? "#ffd482" : t >= 470 ? "#64efd4" : "#95e9ff";
+      $("fill").style.width = Math.min(100, t / 30) + "%";
+      [...$("lyrics").children].forEach((e, i) => {
+        let f = Math.max(
+          0,
+          Math.min(1, (t - timing[i]) / (timing[i + 1] - timing[i])),
+        );
+        e.style.setProperty("--rest", 100 - f * 100 + "%");
+        e.classList.toggle("on", f > 0 && f < 1);
+      });
+    }
+    function showResult(r) {
+      $("feedback").replaceChildren();
+      for (const [key, label] of [
+        ["ref", "参考"],
+        ["base", "原版"],
+        ["personal", "个人"],
+      ]) {
+        let line = document.createElement("div");
+        line.className = "line";
+        const name = document.createElement("small"),
+          words = document.createElement("b"),
+          rate = document.createElement("strong");
+        name.textContent = label;
+        rate.textContent =
+          key === "ref" ? "WER" : r ? pct(err(r.ref, r[key]) / 6) : "—";
+        if (r)
+          r[key].split(" ").forEach((w, i) => {
+            let t = document.createElement(
+              w === r.ref.split(" ")[i] ? "span" : "em",
+            );
+            t.textContent = w;
+            words.append(t, " ");
+          });
+        else words.textContent = "—";
+        line.append(name, words, rate);
+        $("feedback").append(line);
+      }
+    }
+    function stats(rs) {
+      const rate = (k) =>
+        rs.reduce((n, r) => n + err(r.ref, r[k]), 0) / (rs.length * 6);
+      let a = rate("base"),
+        b = rate("personal"),
+        diff = (a - b) * 100;
+      return [pct(a), pct(b), (diff > 0 ? "+" : "") + diff.toFixed(2)];
+    }
+    function update() {
+      const test = rows.filter((r) => r.shots > 0);
+      $("count").textContent = shots + " / " + rows.length;
+      $("save").disabled = !rows.length;
+      let values = test.length ? stats(test) : ["—", "—", "—"];
+      ["base", "personal", "gain"].forEach(
+        (k, i) => ($(k).textContent = values[i]),
+      );
+      $("gain").className =
+        Number(values[2]) > 0 ? "good" : Number(values[2]) < 0 ? "bad" : "";
+      $("summary").textContent =
+        "同句对照 " +
+        test.length +
+        " 句 · 首 5 句不计入改善幅度 · 无效录制 " +
+        rejected +
+        " · 主动丢弃 " +
+        discarded +
+        " · 正值表示改善";
+      function row(id, list) {
+        let tr = $(id).insertRow();
+        list.forEach((v) => (tr.insertCell().textContent = v));
+      }
+      $("groups").replaceChildren();
+      $("rows").replaceChildren();
+      for (const n of new Set(rows.map((r) => r.shots))) {
+        let group = rows.filter((r) => r.shots === n);
+        row("groups", [n + " 句", group.length, ...stats(group)]);
+      }
+      rows.forEach((r, i) => row("rows", [i + 1, r.ref, r.base, r.personal]));
+    }
+    function release() {
+      token++;
+      if (cam) cam.getTracks().forEach((t) => t.stop());
+      cam = null;
+      video.srcObject = null;
+      $("box").hidden = true;
+      $("face").textContent = "摄像头已关闭";
+      $("stop").hidden = true;
+      faceCount = 0;
+    }
+    function pause() {
+      paused = true;
+      release();
+      if (
+        state === "review" ||
+        state === "learning" ||
+        state === "decoding" ||
+        state === "discarding"
+      )
+        return;
+      if (state === "recording") {
+        ws.send("discard");
+        ui("discarding", "暂停中", "取消当前录制");
+        return;
+      }
+      ui("idle", "已暂停", "本次会话的模型和成绩已保留。");
+    }
+    async function begin() {
+      if (!slots || ws.readyState !== 1) return;
+      paused = false;
+      showResult(null);
+      $("meta").textContent = "原版与个人模型共用视频";
+      draw(0);
+      faceCount = 0;
+      const id = ++token;
+      ui("waiting", "请正对镜头", "保持嘴部可见。检测到正脸后开始倒数。");
+      try {
+        if (!cam) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+              frameRate: { ideal: 25 },
+              facingMode: "user",
+            },
+            audio: false,
+          });
+          if (id !== token) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          cam = stream;
+          cam.getVideoTracks()[0].onended = pause;
+          video.srcObject = cam;
+          await video.play();
+          if (id !== token) return;
+          canvas.width = Math.min(720, video.videoWidth);
+          canvas.height = Math.round(
+            (canvas.width * video.videoHeight) / video.videoWidth,
+          );
+          $("stop").hidden = false;
+        }
+      } catch (e) {
+        if (id === token) {
+          release();
+          ui("idle", "摄像头不可用", "请检查浏览器授权和设备占用，然后重试。");
+        }
+      }
+    }
+    function accept() {
+      if (state !== "review") return;
+      const fit = (rows.length + 1) % 5 === 0;
+      ui(
+        "learning",
+        fit ? "正在适配个人模型…" : "正在记录…",
+        fit
+          ? "更新完成后才会开始下一句，请稍候。"
+          : "本句预测已完成，正在加入样本池。",
+      );
+      ws.send("accept " + target);
+    }
+    function advance() {
+      if (!pending && !rows.length) showResult(null);
+      if ($("auto").checked && !paused && cam && !document.hidden) begin();
+      else ui("between", "准备下一句", "点击继续跟读。");
+    }
+    ws.onmessage = (e) => {
+      const d = JSON.parse(e.data);
+      if (d.type === "ready") {
+        slots = d.slots;
+        promptNew();
+        ui(
+          "idle",
+          "准备跟读",
+          "请正对镜头，倒数后跟着高亮读六个英文单词。看到「停」就闭口。",
+        );
+      } else if (d.type === "frame") {
+        inflight--;
+        if (!cam || !["waiting", "countdown", "recording"].includes(state))
+          return;
+        faceCount = d.box ? faceCount + 1 : 0;
+        $("face").textContent = d.box ? "已检测到正脸" : "请正对镜头";
+        $("box").hidden = !d.box;
+        if (d.box) {
+          let [x, y, w, h] = d.box,
+            k = Math.max(
+              video.clientWidth / video.videoWidth,
+              video.clientHeight / video.videoHeight,
+            ),
+            W = video.videoWidth * k,
+            H = video.videoHeight * k;
+          Object.assign($("box").style, {
+            left: (1 - x - w) * W + (video.clientWidth - W) / 2 - 5 + "px",
+            top: y * H + (video.clientHeight - H) / 2 - 5 + "px",
+            width: w * W + 10 + "px",
+            height: h * H + 10 + "px",
+          });
+        }
+        if (state === "waiting" && faceCount >= 10) {
+          started = performance.now();
+          ui("countdown", "准备 · 3", "先闭口，看到「开始」再读。");
+        }
+        if (state === "countdown" && !d.box)
+          ui("waiting", "请正对镜头", "重新检测到正脸后会再次倒数。");
+      } else if (d.type === "retry") {
+        rejected++;
+        update();
+        draw(0);
+        ui("retry", "本次未计分", d.message + "。请点击重读。");
+      } else if (d.type === "result") {
+        pending = { ...d, ref: target };
+        showResult(pending);
+        $("meta").textContent = d.shots + "-shot · " + d.ms + " ms";
+        started = performance.now();
+        ui("review", "录制结束", "读错请重试，模型认错也请采纳。");
+      } else if (d.type === "discarded") {
+        pending = null;
+        draw(0);
+        if (paused) ui("idle", "已暂停", "可重新开始本句。");
+        else advance();
+      } else if (d.type === "accepted") {
+        rows.push(pending);
+        seen.add(target);
+        pending = null;
+        shots = d.shots;
+        update();
+        promptNew();
+        advance();
+      }
+    };
+    ws.onclose = () => {
+      release();
+      ui("closed", "连接已断开", "请先导出已有成绩，再刷新页面开始新会话。");
+    };
+    function sendFrame(t) {
+      if (
+        !cam ||
+        busy ||
+        inflight >= 3 ||
+        video.readyState < 2 ||
+        ws.readyState !== 1
+      )
+        return;
+      let f = Math.floor(video.currentTime * 25);
+      if (seq === f) return;
+      seq = f;
+      const id = token;
+      busy = true;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(
+        (blob) => {
+          busy = false;
+          if (
+            blob &&
+            id === token &&
+            ws.readyState === 1 &&
+            ["waiting", "countdown", "recording"].includes(state)
+          ) {
+            const bytes = new ArrayBuffer(4);
+            new DataView(bytes).setUint32(0, t, true);
+            ws.send(new Blob([bytes, blob]));
+            inflight++;
+          }
+        },
+        "image/jpeg",
+        0.92,
+      );
+    }
+    function tick() {
+      const now = performance.now(),
+        t = now - started;
+      if (state === "countdown") {
+        if (t < 3000)
+          $("cue").textContent = "准备 · " + Math.ceil((3000 - t) / 1000);
+        else {
+          started = now;
+          ws.send("begin");
+          ui("recording", "即将开始", "看高亮，按节奏读。");
+          requestAnimationFrame(tick);
+          return;
+        }
+      }
+      if (state === "recording") {
+        draw(t);
+        if (t >= 3000) {
+          $("box").hidden = true;
+          $("face").textContent = "本句采集完成";
+          ws.send("end");
+          ui("decoding", "停 · 正在识别", "原版与个人模型正在分别解码。");
+        } else if (t >= 2340) {
+          $("cue").textContent = "停 · 请闭口";
+          $("hint").textContent = "保持正脸，等待结果。";
+        } else if (t >= 470) $("cue").textContent = "开始 · 跟读高亮词";
+      }
+      if (["waiting", "countdown", "recording"].includes(state))
+        sendFrame(state === "recording" ? Math.floor(t) : 4294967295);
+      if (state === "review") {
+        const auto = $("auto").checked && !paused;
+        $("cue").textContent = auto
+          ? "读完了 · " +
+            Math.max(0, Math.ceil((5000 - t) / 1000)) +
+            " 秒后采纳"
+          : "读完了 · 请确认";
+        if (auto && t >= 5000) accept();
+      }
+      requestAnimationFrame(tick);
+    }
+    $("go").onclick = () => (state === "review" ? accept() : begin());
+    $("discard").onclick = () => {
+      discarded++;
+      update();
+      ws.send("discard");
+      ui("discarding", "已丢弃", "不计分，不训练。");
+    };
+    $("skip").onclick = () => {
+      promptNew();
+      ui("idle", "已换句", "请点击开始跟读。");
+    };
+    $("stop").onclick = pause;
+    $("auto").onchange = () => {
+      if (state === "review") started = performance.now();
+    };
+    $("reset").onclick = () => {
+      if (confirm("清空本次成绩和个人模型？请先导出 CSV。")) location.reload();
+    };
+    $("save").onclick = () => {
+      const csv = [
+        [
+          "序号",
+          "已适配句数",
+          "参考",
+          "原版",
+          "个人",
+          "原版错误词数",
+          "个人错误词数",
+          "原版WER",
+          "个人WER",
+          "推理ms",
+        ],
+        ...rows.map((r, i) => {
+          let a = err(r.ref, r.base),
+            b = err(r.ref, r.personal);
+          return [
+            i + 1,
+            r.shots,
+            r.ref,
+            r.base,
+            r.personal,
+            a,
+            b,
+            a / 6,
+            b / 6,
+            r.ms,
+          ];
+        }),
+      ];
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob(["\ufeff" + csv.map((l) => l.join(",")).join("\r\n")], {
+          type: "text/csv",
+        }),
+      );
+      a.download = "TF4-personal-" + Date.now() + ".csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && (cam || state === "waiting")) pause();
+    });
+    window.onpagehide = () => {
+      release();
+      ws.close();
+    };
+    showResult(null);
+    ui("connecting", "连接中", "正在加载模型…");
+    tick();
+  </script>
+</html>

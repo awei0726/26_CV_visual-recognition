@@ -1,0 +1,5 @@
+-r requirements-inference.txt
+torchvision==0.23.0
+av==17.1.0
+scikit-image==0.25.2
+six==1.17.0

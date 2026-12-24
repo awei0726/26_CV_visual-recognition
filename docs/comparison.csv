@@ -1,0 +1,11 @@
+model,params_M,ROI,training,run,ctc_viterbi_wer,ctc_viterbi_cer,ctc_tta_wer,ctc_tta_cer,att_greedy_wer,att_greedy_cer
+Student-S + Idea3,0.672,64,G,idea3_interctc_slot,17.117,11.571,,,,
+StudentB-TF2,2.738,64,G,StudentB_TF2,14.654,9.989,14.242,9.631,,
+StudentB-TF4,3.793,64,G,StudentB_TF4,13.008,8.488,12.579,8.192,,
+PlanB,3.180,64,G + L 子集,PlanB_Dec2L128_ep30,13.104,8.787,12.967,8.728,13.242,8.849
+StudentC-TF2,2.373,64,G + L,StudentC_TF2_ep40,11.488,7.402,11.208,7.103,11.500,7.401
+StudentC-TF2 双教师,2.373,64,G + L,StudentC_TF2_DualT_ep40,11.354,6.791,11.333,6.747,11.162,6.624
+StudentC-TF4 旧版,3.152,64,G + L,StudentC_ep40,10.554,6.595,10.329,6.328,10.667,6.666
+StudentC-TF4 新版,3.152,88,G + L,StudentC_88_ep30,8.992,5.192,8.912,5.191,9.175,5.271
+Student-D,3.168,88,G + L,StudentD_ep30,8.500,5.041,8.392,5.003,8.629,5.072
+Teacher,52.495,88,外部预训练 + G,GRID_V_WER4.8,5.108,2.944,,,5.000,2.894

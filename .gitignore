@@ -8,3 +8,5 @@ __pycache__/
 /models/runs/
 /data/grid_68pt/
 /data/lombard_68pt/
+/data/tf4_kd/
+/data/LombardGRID/

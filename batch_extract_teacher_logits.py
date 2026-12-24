@@ -10,7 +10,7 @@ from pipelines.pipeline import InferencePipeline
 # 1. 路径与参数配置
 # ==========================================
 
-ROOT = r"D:\Code\Visual_Speech_Recognition_for_Multiple_Languages"
+ROOT = os.path.dirname(os.path.abspath(__file__))
 
 INPUT_ROOT = os.path.join(ROOT, "data", "GRID")
 OUTPUT_ROOT = os.path.join(ROOT, "output")

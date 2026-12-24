@@ -145,7 +145,7 @@ python predict_student.py --model output/student_final/blank_onnx/student_int8.o
 
 已有压缩包可直接用于训练数据加载。若要从原始 GRID 视频重新生成，按 `data/GRID/<speaker>/<stem>.mpg` 放置视频，并将 `GRID_V_WER4.8` 教师权重 `model.pth` 放到 `model.json` 同级。数据准备曾使用 Python 3.10、PyTorch 2.8、TorchVision 0.23、TorchAudio 2.8、PyAV 17.1 和 MediaPipe 0.10.14。重新裁剪时沿用 Teacher 的 `torchvision.io.read_video` 读帧路径，避免由于解码差异改变帧序列。
 
-先将 `batch_extract_teacher_logits.py` 中的 `ROOT` 指向实际仓库根目录，再在根目录运行以下命令。已有的 Teacher 缓存和有效 ROI 会被复用。
+脚本自动定位仓库根目录。在根目录运行以下命令。已有的 Teacher 缓存和有效 ROI 会被复用。
 
 ```sh
 python batch_extract_teacher_logits.py

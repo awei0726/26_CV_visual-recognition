@@ -36,7 +36,7 @@ from student.model import StudentModel
 from student.splits import GRID_MANIFEST_DIR, manifest_digests
 
 ROOT = Path(__file__).resolve().parent
-GRID_TEACHER_VOCAB = Path("benchmarks/GRID/models/GRID_V_WER4.8/model.json")
+GRID_TEACHER_VOCAB = Path("models/GRID_V_WER4.8/model.json")
 # Exact implementation fingerprint of the compatible midterm release (ec3836d).
 MIDTERM_IMPLEMENTATION_SHA256 = "2f46c006fc6b99538ab299da576520929422a0fb44464059e2343396c018cc37"
 # These adaptive releases used the same training math and data conventions.

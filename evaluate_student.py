@@ -65,7 +65,7 @@ def main(argv=None):
                         help="Explicit evaluation split, for example data/student_grid/val.jsonl")
     parser.add_argument("--root", type=Path, default=REPOSITORY_ROOT)
     parser.add_argument("--vocab", type=Path,
-                        default=Path("benchmarks/GRID/models/GRID_V_WER4.8/model.json"))
+                        default=Path("models/GRID_V_WER4.8/model.json"))
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda, or cuda:N")
     parser.add_argument("--workers", type=int, default=0)

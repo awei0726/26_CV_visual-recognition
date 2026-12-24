@@ -17,7 +17,7 @@ from student.video import resize_student_roi
 ROOT = Path(__file__).resolve().parent
 INPUT_ROOT = ROOT / "data" / "GRID"
 TEACHER_ROOT = ROOT / "output"
-LABEL_ROOT = ROOT / "benchmarks" / "GRID" / "labels"
+LABEL_ROOT = ROOT / "data" / "labels"
 OUTPUT_ROOT = ROOT / "data" / "student_grid"
 
 SPLITS = {"train": range(1, 9), "val": range(9, 11), "test": range(11, 15)}

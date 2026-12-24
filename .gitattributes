@@ -1,1 +1,1 @@
-training-data/*.tar.gz filter=lfs diff=lfs merge=lfs -text
+data/archives/*.tar.gz filter=lfs diff=lfs merge=lfs -text

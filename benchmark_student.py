@@ -23,7 +23,7 @@ from student.splits import benchmark_split, GRID_TRAIN_MANIFEST, manifest_digest
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent
-VOCABULARY_PATH = Path("benchmarks/GRID/models/GRID_V_WER4.8/model.json")
+VOCABULARY_PATH = Path("models/GRID_V_WER4.8/model.json")
 
 
 def resolve(path: Path, root: Path) -> Path:

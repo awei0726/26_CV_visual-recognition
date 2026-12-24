@@ -13,10 +13,10 @@
 从仓库根目录下载并解压原有三个 Git LFS 数据包。新清单仍从仓库根目录解析 ROI 和 Teacher logits 路径，因此每个新集合都可能引用三个包里的文件。
 
 ```sh
-git lfs pull --include="training-data/*.tar.gz" --exclude=""
-tar -xzf training-data/grid-train.tar.gz
-tar -xzf training-data/grid-val.tar.gz
-tar -xzf training-data/grid-test.tar.gz
+git lfs pull --include="data/archives/*.tar.gz" --exclude=""
+tar -xzf data/archives/grid-train.tar.gz
+tar -xzf data/archives/grid-val.tar.gz
+tar -xzf data/archives/grid-test.tar.gz
 ```
 
 从根目录运行 `python split_grid_within_speaker.py --seed 42` 可以重建清单。

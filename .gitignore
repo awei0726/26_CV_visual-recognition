@@ -4,4 +4,7 @@ __pycache__/
 /data/GRID/
 /data/student_grid/roi/
 /output/
-/benchmarks/GRID/models/GRID_V_WER4.8/model.pth
+/models/GRID_V_WER4.8/model.pth
+/models/runs/
+/data/grid_68pt/
+/data/lombard_68pt/

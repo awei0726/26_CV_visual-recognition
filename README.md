@@ -2,6 +2,10 @@
 
 **展示模型采用新管线的 StudentC-TF4**。从单人正脸视频识别 GRID 六词指令。OpenCV 读取完整视频，MediaPipe FaceMesh 对齐嘴部，88×88 灰度帧经残差 CNN、空间注意力、四层 TCN 和四层 Transformer 编码，再由 CTC 或两层注意力解码器输出文字。推理参数 3,152,115，约为 Teacher 的 6.0%。本模型限定于 GRID 语法和词表。
 
+## 实时摄像头与随机跟读
+
+[本地网页 Demo 和使用说明](live_demo/README.md) 支持摄像头、滑窗识别、Visual VAD 自动分句、CTC 与 Attention 解码、随机 GRID 跟读、整句准确率和累计 WER 统计。可直接使用仓库中的 TF4 权重，示例视频可选。
+
 ## 快速展示
 
 在 Python 3.10 独立环境下运行。以下为 PowerShell 命令。仅使用新版 TF4 时，可跳过旧版 Git LFS 数据包。

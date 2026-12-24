@@ -1,0 +1,1160 @@
+<!doctype html>
+<html lang="zh-CN" data-sample="yes">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>唇语实验室 · StudentC-TF4</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      --blue: #134cee;
+      --line: #d1d9ea;
+      background: #f8f9fc;
+      color: #121e36;
+      font:
+        15px/1.55 "Segoe UI",
+        "Microsoft YaHei",
+        sans-serif;
+      margin: 0;
+    }
+    main,
+    header > div {
+      width: min(1120px, 93%);
+      margin: auto;
+    }
+    header {
+      background: white;
+      border-bottom: 1px solid var(--line);
+    }
+    header > div,
+    .row,
+    nav,
+    hgroup,
+    .signal {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    header > div {
+      height: 68px;
+    }
+    b {
+      font-size: 21px;
+      color: var(--blue);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    b svg {
+      border-right: 1px solid #c3cde2;
+      padding-right: 14px;
+      width: 65px;
+      height: 34px;
+    }
+    small,
+    .sub,
+    footer {
+      font-size: 14px;
+      color: #52627b;
+    }
+    #status:before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #13b778;
+      margin-right: 8px;
+    }
+    hgroup {
+      margin: 23px 0 18px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 32px;
+      line-height: 1.2;
+      border-left: 6px solid #457bff;
+      padding-left: 13px;
+    }
+    hgroup span {
+      font: 600 17px "Segoe UI";
+      color: #50617c;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.32fr 1fr;
+      gap: 20px;
+    }
+    .screen {
+      position: relative;
+      background: #111b31;
+      border-radius: 17px;
+      overflow: hidden;
+      aspect-ratio: 1.82;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    #tag,
+    #fps {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      background: #10182aa6;
+      color: white;
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 14px;
+    }
+    #fps {
+      left: auto;
+      right: 16px;
+    }
+    #fps:empty {
+      display: none;
+    }
+    #box {
+      position: absolute;
+      border: 2px solid #3980ff;
+      box-shadow: 0 0 0 1px #fff7;
+      border-radius: 5px;
+      pointer-events: none;
+    }
+    button,
+    select {
+      font: inherit;
+      cursor: pointer;
+      background: white;
+      border: 1px solid var(--line);
+      color: var(--blue);
+      border-radius: 10px;
+      padding: 7px 14px;
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      gap: 9px;
+    }
+    button:hover {
+      filter: brightness(0.95);
+    }
+    nav {
+      margin-top: 14px;
+    }
+    nav button {
+      height: 50px;
+      flex: 1;
+      font-size: 17px;
+      border: 2px solid var(--blue);
+      font-weight: 600;
+    }
+    #camera {
+      background: var(--blue);
+      color: white;
+      flex: 1.2;
+    }
+    button svg {
+      width: 21px;
+      height: 21px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+    }
+    #play {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      height: 54px;
+      width: 54px;
+      border-radius: 50%;
+      background: #10182a9c;
+      color: white;
+      border: 1px solid #ffffff99;
+    }
+    #play svg {
+      fill: white;
+      stroke: none;
+    }
+    article,
+    section {
+      background: white;
+      border: 1px solid #c5cfe3;
+      border-radius: 16px;
+      padding: 18px 22px;
+    }
+    article {
+      display: flex;
+      flex-direction: column;
+    }
+    h2 {
+      font-size: 22px;
+    }
+    h3 {
+      font-size: 17px;
+    }
+    select {
+      font-size: 14px;
+      padding: 5px 8px;
+    }
+    #result {
+      flex: 1;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      border-block: 1px solid #a5c1ff;
+      margin: 15px 0;
+      min-height: 135px;
+      padding: 12px 0;
+    }
+    #words {
+      font:
+        bold clamp(23px, 2.25vw, 34px) / 1.25 "Segoe UI",
+        sans-serif;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+    }
+    #words.empty {
+      font: 500 18px "Microsoft YaHei";
+      color: #72809b;
+    }
+    #phase {
+      font-size: 14px;
+      color: var(--blue);
+      margin-top: 9px;
+    }
+    .signal {
+      margin-top: 10px;
+    }
+    #roi {
+      width: 29%;
+      aspect-ratio: 1.65;
+      object-fit: cover;
+      border-radius: 9px;
+      background: #eff2fa;
+    }
+    .wave {
+      flex: 1;
+      display: flex;
+      gap: 3px;
+      height: 70px;
+      align-items: center;
+    }
+    .wave i {
+      flex: 1;
+      background: #2b69ff;
+      height: 4px;
+      border-radius: 2px;
+    }
+    .sub {
+      margin-top: 12px;
+    }
+    #help {
+      margin: 15px 0;
+      color: #445674;
+    }
+    #help.error {
+      color: #b83d25;
+    }
+    section {
+      padding: 15px 21px;
+    }
+    section button {
+      padding: 4px 11px;
+      font-size: 14px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      text-align: left;
+      font-size: 14px;
+    }
+    th {
+      background: #edf1f9;
+      color: #43516f;
+    }
+    td,
+    th {
+      padding: 8px 12px;
+    }
+    td {
+      border-bottom: 1px solid #edf1f9;
+    }
+    td[colspan] {
+      text-align: center;
+      color: #74839a;
+      padding: 17px;
+    }
+    footer {
+      text-align: center;
+      margin: 18px 0;
+    }
+    a {
+      color: var(--blue);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 790px) {
+      .grid {
+        grid-template-columns: 1fr;
+        gap: 14px;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      hgroup span {
+        font-size: 14px;
+      }
+      hgroup {
+        margin: 17px 0;
+      }
+      article,
+      section {
+        padding: 13px;
+      }
+      nav button {
+        font-size: 15px;
+        padding: 5px;
+      }
+      #result {
+        min-height: 95px;
+      }
+      td,
+      th {
+        padding: 6px 3px;
+        font-size: 12px;
+      }
+      th:first-child,
+      td:first-child:not([colspan]) {
+        display: none;
+      }
+      b {
+        font-size: 18px;
+      }
+      b svg {
+        width: 53px;
+      }
+      header > div {
+        height: 58px;
+      }
+    }
+    html[data-sample="no"] #sample,
+    html[data-sample="no"] #play {
+      display: none;
+    }
+  </style>
+  <header>
+    <div>
+      <b
+        ><svg
+          viewBox="0 0 50 34"
+          stroke="currentColor"
+          stroke-width="4.6"
+          stroke-linecap="round"
+        >
+          <path
+            d="M3 15v4M10 10v14M17 6v22M25 2v30M33 6v22M40 10v14M47 15v4"
+          /></svg
+        >唇语实验室</b
+      ><span id="status">本地运行</span>
+    </div>
+  </header>
+  <main>
+    <hgroup>
+      <h1>实时唇语识别</h1>
+      <span>StudentC-TF4</span>
+    </hgroup>
+    <style>
+      #practice {
+        margin: 0 0 16px;
+        padding: 15px 21px;
+        background: linear-gradient(108deg, #f1f6ff, #fff 70%);
+        border-color: #b6cafc;
+      }
+      #practice .row {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      #practice button {
+        font-size: 14px;
+        padding: 5px 12px;
+      }
+      #practice button:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+      #practice #next {
+        background: #134cee;
+        color: white;
+        border-color: #134cee;
+      }
+      #prompt {
+        font:
+          700 clamp(21px, 2.25vw, 30px) / 1.35 "Segoe UI",
+          sans-serif;
+        letter-spacing: 0.02em;
+        margin: 8px 0;
+        color: #103aa9;
+        word-spacing: 5px;
+      }
+      #metrics {
+        display: flex;
+        gap: 10px 22px;
+        flex-wrap: wrap;
+        font-size: 14px;
+        color: #455572;
+        margin-top: 10px;
+      }
+      #metrics strong {
+        font-size: 16px;
+        color: #142743;
+        margin-left: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+      #feedback {
+        margin: 6px 0;
+        overflow-wrap: anywhere;
+      }
+      #feedback mark {
+        background: #ffe1da;
+        color: #a52d10;
+        border-radius: 4px;
+        padding: 1px 4px;
+      }
+      #feedback .ok {
+        color: #08734c;
+      }
+      #practice details {
+        margin-top: 8px;
+        font-size: 14px;
+        color: #52627b;
+      }
+      #practice summary {
+        cursor: pointer;
+      }
+      #practice .record {
+        border-top: 1px solid #d6e0ee;
+        margin-top: 8px;
+        padding: 6px 0;
+        overflow-wrap: anywhere;
+      }
+      #practice .tools {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #practice .tools button {
+        color: #41577d;
+      }
+      @media (max-width: 790px) {
+        #practice {
+          padding: 12px;
+        }
+        #metrics {
+          gap: 4px 12px;
+        }
+        #practice .tools button {
+          padding: 4px 8px;
+        }
+        #practice h3 {
+          font-size: 15px;
+        }
+      }
+    </style>
+    <section id="practice">
+      <div class="row">
+        <h3>GRID 随机跟读</h3>
+        <div class="tools">
+          <button id="toggle">开始跟读</button
+          ><button id="next">随机换句</button>
+        </div>
+      </div>
+      <div id="prompt"></div>
+      <div class="row">
+        <small id="instruction"></small>
+        <div class="tools">
+          <button id="miss" hidden>记为漏识别</button
+          ><button id="retry" hidden>再读本句</button>
+        </div>
+      </div>
+      <div id="feedback" aria-live="polite"></div>
+      <div id="metrics"></div>
+      <details>
+        <summary>逐句记录与统计说明</summary>
+        <p>
+          每题仅计一次。整句准确率按六词完全一致的题数计算。WER =（替换 + 删除 +
+          插入）/
+          参考词总数，越低越好。检测到句尾但未稳定提交，或手动记漏，均按删除 6
+          词计。未检测到说话时请手动记漏。切换题目时未完成的尝试不计分，重读会新增一次尝试。刷新页面后记录清空。
+        </p>
+        <div class="tools">
+          <button id="export">导出 CSV</button
+          ><button id="undo">撤销上一条</button
+          ><button id="reset">重置统计</button>
+        </div>
+        <div id="attempts"></div>
+      </details>
+    </section>
+    <div class="grid">
+      <div>
+        <div class="screen">
+          <video id="preview" poster="/poster.jpg" muted playsinline></video>
+          <div id="box" hidden></div>
+          <span id="tag">GRID 示例视频</span><span id="fps"></span
+          ><button id="play" aria-label="播放示例视频">
+            <svg viewBox="0 0 24 24"><path d="M5 2L22 12 5 22Z" /></svg>
+          </button>
+        </div>
+        <nav>
+          <button id="camera">
+            <svg viewBox="0 0 24 24">
+              <rect x="2" y="5" width="14" height="14" rx="3" />
+              <path d="M16 10l6-4v12l-6-4" /></svg
+            ><span>开启摄像头</span></button
+          ><button id="sample">
+            <svg viewBox="0 0 24 24"><path d="M5 3L21 12 5 21Z" /></svg
+            ><span>播放示例</span>
+          </button>
+        </nav>
+      </div>
+      <article>
+        <div class="row">
+          <h2>识别结果</h2>
+          <select id="mode" aria-label="解码方式">
+            <option value="ctc">CTC Viterbi</option>
+            <option value="att">Attention</option>
+          </select>
+        </div>
+        <div id="result">
+          <div id="words" class="empty">等待识别</div>
+          <div id="phase">开启摄像头或播放示例</div>
+        </div>
+        <div class="row">
+          <h3>嘴部活动</h3>
+          <small id="state">未开始</small>
+        </div>
+        <div class="signal">
+          <canvas width="88" height="88" id="roi"></canvas>
+          <div class="wave" id="wave"></div>
+        </div>
+        <div class="row sub">
+          <span>3 秒滑窗 · 每 200 ms 更新</span><span id="ms">推理 — ms</span>
+        </div>
+      </article>
+    </div>
+    <p id="help">
+      请正对镜头，保持嘴部可见。仅支持 GRID 六词英文指令，可试读
+      <strong>SET GREEN AT V FIVE SOON</strong>。
+    </p>
+    <section>
+      <div class="row">
+        <h3>识别记录</h3>
+        <button id="clear">清空记录</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>时间</th>
+            <th>已确认文本</th>
+            <th>来源</th>
+            <th>推理</th>
+          </tr>
+        </thead>
+        <tbody id="history"></tbody>
+      </table>
+    </section>
+    <footer>
+      仅在本机处理 · 不使用麦克风 · 不保存视频　<a
+        href="https://zenodo.org/records/3625687"
+        target="_blank"
+        rel="noreferrer"
+        >GRID 数据集</a
+      >
+    </footer>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id),
+      v = el("preview"),
+      capture = document.createElement("canvas"),
+      ctx = capture.getContext("2d"),
+      roi = el("roi").getContext("2d"),
+      help = el("help"),
+      guide = help.innerHTML;
+    let current = null,
+      count = 0;
+    const bars = Array.from({ length: 54 }, () =>
+      el("wave").appendChild(document.createElement("i")),
+    );
+    function clearLog() {
+      count = 0;
+      el("history").innerHTML =
+        '<tr><td colspan="5">连续两次结果一致并检测到停顿后，文本会显示在这里</td></tr>';
+    }
+    clearLog();
+    el("clear").onclick = clearLog;
+    function stop(error) {
+      const a = current;
+      current = null;
+      armed = started = false;
+      quiet = 0;
+      controls();
+      if (a) {
+        clearInterval(a.timer);
+        clearTimeout(a.timeout);
+        a.socket?.close();
+        a.stream?.getTracks().forEach((t) => t.stop());
+      }
+      v.pause();
+      v.srcObject = null;
+      v.removeAttribute("src");
+      v.load();
+      v.style.transform = "";
+      el("play").hidden = false;
+      el("box").hidden = true;
+      el("tag").textContent = hasSample ? "GRID 示例视频" : "摄像头已关闭";
+      el("fps").textContent = "";
+      el("mode").disabled = false;
+      el("camera").lastChild.textContent = "开启摄像头";
+      el("sample").lastChild.textContent = "播放示例";
+      el("state").textContent = "已停止";
+      if (a?.cam) {
+        roi.clearRect(0, 0, 88, 88);
+        bars.forEach((b) => (b.style.height = "4px"));
+      }
+      if (a?.cam) {
+        help.className = "";
+        help.innerHTML = guide;
+      }
+      if (!a?.confirmed)
+        el("phase").textContent = a?.cam ? "已停止" : "未确认，请重试";
+      if (error) {
+        help.className = "error";
+        help.textContent = error;
+        el("phase").textContent = "未启动或连接中断";
+      }
+    }
+    function receive(a, d) {
+      if (d.error) return stop(d.error);
+      practiceFrame(a, d);
+      if (d.face !== undefined) {
+        a.inflight = Math.max(0, a.inflight - 1);
+        a.tick++;
+        let now = performance.now();
+        if (now - a.base >= 1000) {
+          el("fps").textContent =
+            Math.round((a.tick * 1000) / (now - a.base)) + " FPS";
+          a.tick = 0;
+          a.base = now;
+        }
+        el("state").textContent = d.state;
+        el("box").hidden = !d.face;
+        if (!d.face) {
+          roi.clearRect(0, 0, 88, 88);
+          if (!a.confirmed)
+            el("phase").textContent = "请正对镜头，确保嘴部可见";
+          return;
+        }
+        const [x, y, w, h] = d.box,
+          scale = Math.max(
+            v.clientWidth / v.videoWidth,
+            v.clientHeight / v.videoHeight,
+          ),
+          W = v.videoWidth * scale,
+          H = v.videoHeight * scale;
+        Object.assign(el("box").style, {
+          left:
+            (a.cam ? 1 - x - w : x) * W + (v.clientWidth - W) / 2 - 6 + "px",
+          top: y * H + (v.clientHeight - H) / 2 - 6 + "px",
+          width: w * W + 12 + "px",
+          height: h * H + 12 + "px",
+        });
+        let im = new Image();
+        im.onload = () => {
+          if (current === a) roi.drawImage(im, 0, 0);
+        };
+        im.src = "data:image/jpeg;base64," + d.roi;
+        let b = bars.shift();
+        b.style.height = Math.min(100, 5 + d.score * 1300) + "%";
+        bars.push(b);
+        el("wave").append(b);
+        if (
+          !a.confirmed &&
+          d.state === "等待说话" &&
+          el("words").className === "empty"
+        )
+          el("phase").textContent = "等待嘴部活动";
+        if (d.state === "说话中" && a.confirmed) {
+          a.confirmed = false;
+          el("phase").textContent = "正在识别";
+        }
+      }
+      if (d.text) {
+        el("ms").textContent = "推理 " + d.ms + " ms";
+        el("words").className = "";
+        el("words").textContent = d.text;
+        el("phase").textContent = d.final
+          ? "已确认"
+          : d.reject
+            ? "结果不稳定，未提交"
+            : "候选文本 · 等待停顿";
+        if (d.final) {
+          a.confirmed = true;
+          const body = el("history");
+          if (!count) body.innerHTML = "";
+          let tr = body.insertRow(0);
+          for (let s of [
+            ++count,
+            new Date().toTimeString().slice(0, 8),
+            d.text,
+            a.cam ? "摄像头" : "示例",
+            d.ms + " ms",
+          ])
+            tr.insertCell().textContent = s;
+        }
+      }
+    }
+    async function start(cam) {
+      const same = current?.cam === cam;
+      if (current) stop();
+      if (same) return;
+      const a = (current = {
+        cam,
+        tick: 0,
+        inflight: 0,
+        base: performance.now(),
+        last: -1,
+      });
+      roi.clearRect(0, 0, 88, 88);
+      bars.forEach((b) => (b.style.height = "4px"));
+      el("ms").textContent = "推理 — ms";
+      help.className = "";
+      help.innerHTML = cam
+        ? "请正对镜头。仅支持 GRID 六词英文指令，跟读计分请点击「开始跟读」。"
+        : guide;
+      controls();
+      el("mode").disabled = true;
+      el("words").textContent = "等待识别";
+      el("words").className = "empty";
+      el("phase").textContent = "准备视频…";
+      el("play").hidden = true;
+      el("tag").textContent = cam ? "摄像头" : "GRID 示例视频";
+      el(cam ? "camera" : "sample").lastChild.textContent = cam
+        ? "关闭摄像头"
+        : "停止示例";
+      try {
+        if (cam) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+              frameRate: { ideal: 25 },
+              facingMode: "user",
+            },
+          });
+          if (current !== a) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          a.stream = stream;
+          v.srcObject = stream;
+          v.style.transform = "scaleX(-1)";
+          stream.getVideoTracks()[0].onended = () => {
+            if (current === a) stop("摄像头已断开");
+          };
+        } else {
+          v.src = "/sample.mp4";
+          v.preload = "auto";
+        }
+        const ws = (a.socket = new WebSocket(
+          "ws://" + location.host + "/live?mode=" + el("mode").value,
+        ));
+        ws.onclose = () => {
+          if (current === a) stop("本地推理连接已断开，请检查服务后重试");
+        };
+        ws.onmessage = async (e) => {
+          if (current !== a) return;
+          let d = JSON.parse(e.data);
+          if (!d.ready) return receive(a, d);
+          try {
+            await v.play();
+          } catch {
+            if (current === a) stop("视频无法播放，请检查摄像头或浏览器");
+            return;
+          }
+          if (current !== a) return;
+          capture.width = Math.min(720, v.videoWidth);
+          capture.height = Math.round(
+            (capture.width * v.videoHeight) / v.videoWidth,
+          );
+          el("phase").textContent = "等待嘴部活动";
+          a.base = performance.now();
+          a.timer = setInterval(() => {
+            if (v.ended) {
+              clearInterval(a.timer);
+              a.timeout = setTimeout(() => {
+                if (current === a) stop();
+              }, 500);
+              return;
+            }
+            if (
+              v.readyState < 2 ||
+              a.busy ||
+              a.inflight >= 3 ||
+              ws.readyState !== 1
+            )
+              return;
+            let t = Math.floor(v.currentTime * 25);
+            if (a.last === t) return;
+            a.last = t;
+            ctx.drawImage(v, 0, 0, capture.width, capture.height);
+            a.busy = true;
+            capture.toBlob(
+              (blob) => {
+                a.busy = false;
+                if (blob && current === a && ws.readyState === 1) {
+                  ws.send(blob);
+                  a.inflight++;
+                }
+              },
+              "image/jpeg",
+              0.92,
+            );
+          }, 10);
+        };
+      } catch (e) {
+        if (current === a)
+          stop(
+            e.name === "NotAllowedError"
+              ? "摄像头权限未开启，请在浏览器中允许访问。"
+              : "未能打开视频，请检查摄像头是否可用。",
+          );
+      }
+    }
+    el("play").onclick = el("sample").onclick = () => start(false);
+    el("camera").onclick = () => start(true);
+    window.onpagehide = () => stop();
+    const slots = [
+      ["BIN", "LAY", "PLACE", "SET"],
+      ["BLUE", "GREEN", "RED", "WHITE"],
+      ["AT", "BY", "IN", "WITH"],
+      [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S",
+        "T",
+        "U",
+        "V",
+        "X",
+        "Y",
+        "Z",
+      ],
+      [
+        "EIGHT",
+        "FIVE",
+        "FOUR",
+        "NINE",
+        "ONE",
+        "SEVEN",
+        "SIX",
+        "THREE",
+        "TWO",
+        "ZERO",
+      ],
+      ["AGAIN", "NOW", "PLEASE", "SOON"],
+    ];
+    const trials = [];
+    let practicing = false,
+      target = "",
+      done = false,
+      armed = false,
+      started = false,
+      quiet = 0,
+      round = 0;
+    const pct = (x) => (100 * x).toFixed(1) + "%";
+    function compare(ref, hyp) {
+      const a = ref.split(" "),
+        b = hyp.trim() ? hyp.trim().toUpperCase().split(/\s+/) : [];
+      const d = Array.from({ length: a.length + 1 }, (_, i) =>
+        Array.from({ length: b.length + 1 }, (_, j) => i + j),
+      );
+      for (let i = 1; i <= a.length; i++)
+        for (let j = 1; j <= b.length; j++)
+          d[i][j] = Math.min(
+            d[i - 1][j - 1] + Number(a[i - 1] !== b[j - 1]),
+            d[i - 1][j] + 1,
+            d[i][j - 1] + 1,
+          );
+      let i = a.length,
+        j = b.length,
+        ops = [],
+        S = 0,
+        D = 0,
+        I = 0;
+      while (i || j) {
+        if (
+          i &&
+          j &&
+          d[i][j] === d[i - 1][j - 1] + Number(a[i - 1] !== b[j - 1])
+        ) {
+          let same = a[i - 1] === b[j - 1];
+          if (!same) S++;
+          ops.push([same, b[j - 1]]);
+          i--;
+          j--;
+        } else if (i && d[i][j] === d[i - 1][j] + 1) {
+          ops.push([false, "缺 " + a[--i]]);
+          D++;
+        } else {
+          ops.push([false, "+" + b[--j]]);
+          I++;
+        }
+      }
+      return { S, D, I, err: S + D + I, ops: ops.reverse() };
+    }
+    function metrics() {
+      const n = trials.length,
+        sum = (f) => trials.reduce((s, r) => s + f(r), 0),
+        ok = sum((r) => Number(!r.err)),
+        errors = sum((r) => r.err);
+      el("metrics").innerHTML = [
+        ["已评分", n + " 句"],
+        ["整句准确率", n ? pct(ok / n) + " (" + ok + "/" + n + ")" : "—"],
+        ["累计 WER", n ? pct(errors / (6 * n)) : "—"],
+        ["漏识别", sum((r) => Number(!r.pred)) + " 句"],
+        [
+          "替换 / 删除 / 插入",
+          ["S", "D", "I"].map((k) => sum((r) => r[k])).join(" / "),
+        ],
+      ]
+        .map(([k, v]) => "<span>" + k + "<strong>" + v + "</strong></span>")
+        .join("");
+      for (const id of ["undo", "reset", "export"]) el(id).disabled = !n;
+      el("attempts").replaceChildren();
+      trials
+        .slice()
+        .reverse()
+        .forEach((r) => {
+          const line = document.createElement("div");
+          line.className = "record";
+          line.textContent =
+            r.time +
+            " · " +
+            r.mode +
+            " · " +
+            r.ref +
+            " → " +
+            (r.pred || "漏识别") +
+            " · WER " +
+            pct(r.err / 6);
+          el("attempts").append(line);
+        });
+    }
+    function controls() {
+      if (current?.cam)
+        help.textContent = practicing
+          ? "请按提示读出英文指令。只用口型识别，不采集音频。"
+          : "自由识别中。点击「开始跟读」可为随机指令计分。";
+      el("toggle").textContent = practicing ? "退出跟读" : "开始跟读";
+      el("next").textContent = done ? "下一句" : "随机换句";
+      el("retry").hidden = !practicing || !done;
+      el("miss").hidden = !practicing || done || !current?.cam;
+      el("instruction").textContent = !practicing
+        ? "点击「开始跟读」开启摄像头。用英语读完六个词，停顿约 1 秒。"
+        : done
+          ? "已评分。点击「下一句」继续，或重读本句。"
+          : !current?.cam
+            ? "开启摄像头后跟读，示例不会计分。"
+            : started
+              ? "正在识别，读完后请保持静止。"
+              : armed
+                ? "请读上方指令，读完后停顿约 1 秒。"
+                : "请正对镜头，静止片刻，等待开始。";
+    }
+    function newRound(change) {
+      round++;
+      done = armed = started = false;
+      quiet = 0;
+      if (change) {
+        let next;
+        do {
+          next = slots
+            .map((s) => s[Math.floor(Math.random() * s.length)])
+            .join(" ");
+        } while (next === target);
+        target = next;
+      }
+      el("prompt").textContent = target;
+      el("feedback").replaceChildren();
+      controls();
+    }
+    function grade(pred, reason) {
+      if (!practicing || done || !current?.cam) return;
+      done = true;
+      const r = {
+        time: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+        round,
+        ref: target,
+        pred,
+        reason,
+        mode: el("mode").value,
+        ...compare(target, pred),
+      };
+      trials.push(r);
+      let box = el("feedback");
+      box.replaceChildren();
+      const label = document.createElement("strong");
+      label.textContent =
+        (!pred
+          ? "漏识别"
+          : r.err
+            ? "本句 WER " + pct(r.err / 6)
+            : "整句正确 · WER 0%") + "　";
+      box.append(label);
+      if (pred)
+        for (const [ok, word] of r.ops) {
+          let t = document.createElement(ok ? "span" : "mark");
+          t.textContent = word;
+          t.className = ok ? "ok" : "";
+          box.append(t, " ");
+        }
+      else box.append(reason + "，计 6 个删除。");
+      metrics();
+      controls();
+    }
+    function practiceFrame(a, d) {
+      if (!a.cam || !practicing || done) return;
+      if (d.face === false) {
+        quiet = 0;
+        armed = false;
+        controls();
+        return;
+      }
+      if (d.face) {
+        if (!armed) {
+          quiet = d.state === "等待说话" ? quiet + 1 : 0;
+          if (quiet >= 12) {
+            armed = true;
+            controls();
+          }
+        }
+        if (armed && d.state === "说话中" && !started) {
+          started = true;
+          controls();
+        }
+      }
+      if (started && d.final) grade(d.text, "已确认");
+      if (started && d.reject) grade("", "候选未稳定");
+    }
+    el("toggle").onclick = () => {
+      practicing = !practicing;
+      if (practicing) {
+        newRound(false);
+        if (!current?.cam) start(true);
+      } else {
+        armed = started = false;
+        controls();
+        if (current?.cam) stop();
+      }
+    };
+    el("next").onclick = () => newRound(true);
+    el("retry").onclick = () => newRound(false);
+    el("miss").onclick = () => grade("", "手动记漏");
+    el("undo").onclick = () => {
+      const r = trials.pop();
+      if (r?.round === round) newRound(false);
+      metrics();
+    };
+    el("reset").onclick = () => {
+      if (confirm("清空本页所有跟读成绩？")) {
+        trials.length = 0;
+        newRound(false);
+        metrics();
+      }
+    };
+    el("export").onclick = () => {
+      const lines = [
+        [
+          "时间",
+          "解码",
+          "目标",
+          "识别",
+          "状态",
+          "替换",
+          "删除",
+          "插入",
+          "整句正确",
+          "WER",
+        ],
+        ...trials.map((r) => [
+          r.time,
+          r.mode,
+          r.ref,
+          r.pred,
+          r.reason,
+          r.S,
+          r.D,
+          r.I,
+          Number(!r.err),
+          r.err / 6,
+        ]),
+      ];
+      const url = URL.createObjectURL(
+        new Blob(
+          [
+            "\ufeff" +
+              lines
+                .map((l) =>
+                  l
+                    .map((x) => '"' + String(x).replaceAll('"', '""') + '"')
+                    .join(","),
+                )
+                .join("\r\n"),
+          ],
+          { type: "text/csv;charset=utf-8" },
+        ),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "GRID-" + Date.now() + ".csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    };
+    const hasSample = document.documentElement.dataset.sample === "yes";
+    if (!hasSample) {
+      el("tag").textContent = "摄像头已关闭";
+      el("phase").textContent = "开启摄像头开始识别";
+    }
+    newRound(true);
+    metrics();
+  </script>
+</html>

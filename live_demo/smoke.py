@@ -150,13 +150,23 @@ def check(app, url, expected, screenshots):
             "getComputedStyle(document.getElementById('video')).filter === 'none'"
         )
         assert page.locator("#readiness").is_visible()
+        assert page.locator("#qPitch").is_visible()
+        assert page.locator("#roiToggle").is_visible()
+        page.click("#roiToggle")
+        page.locator("#roiPreview").wait_for(state="visible")
+        page.click("#roiToggle")
+        page.locator("#roiPreview").wait_for(state="hidden")
         frame_msgs = [m for m in received if m["type"] == "frame"]
         assert frame_msgs and "quality" in frame_msgs[-1]
-        assert {"ok", "issues", "brightness", "contrast", "sharpness", "yaw", "roll", "face_scale", "mouth_box"}.issubset(
+        assert {
+            "ok", "issues", "brightness", "contrast", "sharpness",
+            "yaw", "roll", "pitch", "face_scale", "eye_px", "mouth_box"
+        }.issubset(
             frame_msgs[-1]["quality"]
         )
         page.click("#primary")
         wait("recording")
+        assert page.locator("#cadence").is_visible()
         wait("feedback")
         predicted = page.inner_text("#prediction").strip()
         print("Guided:", predicted)

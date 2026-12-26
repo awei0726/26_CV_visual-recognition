@@ -4,7 +4,10 @@ const el = id => document.getElementById(id);
 const video = el("video");
 const canvas = document.createElement("canvas");
 const context = canvas.getContext("2d", {alpha: false});
+const roiCanvas = el("roiCanvas");
+const roiCtx = roiCanvas ? roiCanvas.getContext("2d", {willReadFrequently: true}) : null;
 const PREVIEW = 0xffffffff;
+const POST_ROLL = 700;
 const boundaries = [470, 780, 1070, 1240, 1490, 1850, 2340];
 
 let socket, slots, stream, phrase = [], historyRows = [], letterBag = [];
@@ -13,10 +16,14 @@ let frameHandle, clockHandle, autoTimer, goodFrames = 0, lastSeen = 0;
 let inflight = 0, encoding = null, lastSlot = -1, recordStart, duration, sampleText = "";
 let saving = false, autoPending = false, restoreMode = "guided", frameClock = null;
 let mirrored = true;
+let showRoiPreview = false;
 let sessionSummary = null;
 let lastResultMeta = null;
 let smoothBox = null;
 let lastBright = null;
+let activeCrop = null;
+let sentCrops = [];
+let lostFaceFrames = 0;
 
 const ADAPT_LABELS = {
   idle: "Base 基线",
@@ -43,6 +50,9 @@ function selectMode(next) {
   lastSeen = 0;
   autoPending = false;
   lastSlot = -1;
+  activeCrop = null;
+  sentCrops = [];
+  lostFaceFrames = 0;
   hideOverlays();
   send("mode", {mode});
 }
@@ -74,8 +84,30 @@ function status(label, hint, indicator = "") {
 function hideOverlays() {
   el("mouthBox").hidden = true;
   el("guideFrame").hidden = true;
+  if (el("roiPreview")) el("roiPreview").hidden = true;
   smoothBox = null;
   lastBright = null;
+}
+
+function resetCadence() {
+  const bar = el("cadence");
+  if (!bar) return;
+  bar.className = "cadence";
+  el("cadenceFill").style.transform = "scaleX(0)";
+  el("cadenceCursor").style.left = "0%";
+  el("cadenceNote").textContent = "正常音量一口气连读，词间不停顿";
+  el("cadencePhase").textContent = "";
+}
+
+function setCadenceProgress(frac, state, note, phaseLabel) {
+  const bar = el("cadence");
+  if (!bar) return;
+  const clamped = Math.max(0, Math.min(1, frac));
+  bar.className = "cadence" + (state ? " " + state : "");
+  el("cadenceFill").style.transform = "scaleX(" + clamped.toFixed(4) + ")";
+  el("cadenceCursor").style.left = (clamped * 100).toFixed(2) + "%";
+  if (note !== undefined) el("cadenceNote").textContent = note;
+  if (phaseLabel !== undefined) el("cadencePhase").textContent = phaseLabel;
 }
 
 function renderAdaptBadge(summary) {
@@ -100,7 +132,98 @@ function setCue(id, level, text) {
   node.querySelector("b").textContent = text;
 }
 
-function renderQuality(msg) {
+function computeUploadRect(vw, vh) {
+  if (!vw || !vh) return {sx: 0, sy: 0, sw: 1, sh: 1, cw: 1, ch: 1, cropped: false};
+  if (mode === "sample" || Math.max(vw, vh) <= 720) {
+    const scale = Math.min(1, 720 / Math.max(vw, vh));
+    return {
+      sx: 0, sy: 0, sw: vw, sh: vh,
+      cw: Math.round(vw * scale), ch: Math.round(vh * scale),
+      cropped: false
+    };
+  }
+  if (activeCrop) return activeCrop;
+  const scale = Math.min(1, 640 / Math.max(vw, vh));
+  return {
+    sx: 0, sy: 0, sw: vw, sh: vh,
+    cw: Math.round(vw * scale), ch: Math.round(vh * scale),
+    cropped: false
+  };
+}
+
+function updateActiveCrop(fullBox, vw, vh) {
+  if (mode === "sample" || Math.max(vw, vh) <= 720) {
+    activeCrop = null;
+    return;
+  }
+  // Freeze crop window during countdown and recording so ROI geometry never shifts mid-clip.
+  if (phase === "count" || phase === "recording") return;
+  if (!fullBox) {
+    lostFaceFrames++;
+    if (lostFaceFrames >= 4) activeCrop = null;
+    return;
+  }
+  lostFaceFrames = 0;
+  const [fx, fy, fw, fh] = fullBox;
+  const mw = fw * vw;
+  const mx = (fx + fw / 2) * vw;
+  const my = (fy + fh / 2) * vh;
+  const cx = mx;
+  const cy = my - mw * 1.15;
+  const maxSide = Math.min(vw, vh);
+  const side = Math.min(maxSide, Math.max(480, Math.round(mw * 5.2)));
+  const sx = Math.max(0, Math.min(vw - side, Math.round(cx - side / 2)));
+  const sy = Math.max(0, Math.min(vh - side, Math.round(cy - side / 2)));
+  if (!activeCrop) {
+    activeCrop = {sx, sy, sw: side, sh: side, cw: 480, ch: 480, cropped: true};
+    return;
+  }
+  const dx = sx - activeCrop.sx;
+  const dy = sy - activeCrop.sy;
+  const ds = side - activeCrop.sw;
+  if (Math.abs(dx) < 18 && Math.abs(dy) < 18 && Math.abs(ds) < 24) return;
+  const nextSide = Math.min(maxSide, Math.max(480, Math.round(activeCrop.sw + ds * 0.2)));
+  const nextSx = Math.max(0, Math.min(vw - nextSide, Math.round(activeCrop.sx + dx * 0.2)));
+  const nextSy = Math.max(0, Math.min(vh - nextSide, Math.round(activeCrop.sy + dy * 0.2)));
+  activeCrop = {sx: nextSx, sy: nextSy, sw: nextSide, sh: nextSide, cw: 480, ch: 480, cropped: true};
+}
+
+function drawRoiThumbnail(fullBox) {
+  const wrap = el("roiPreview");
+  if (!wrap || !roiCtx) return;
+  const visible = showRoiPreview && !!stream && mode !== "sample"
+    && ["preview", "count", "recording", "free"].includes(phase)
+    && !!fullBox && video.videoWidth > 0 && video.videoHeight > 0;
+  wrap.hidden = !visible;
+  if (!visible) return;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const [fx, fy, fw, fh] = fullBox;
+  const cx = (fx + fw / 2) * vw;
+  const cy = (fy + fh / 2) * vh;
+  const side = Math.max(fw * vw * 1.95, fh * vh * 2.4, 48);
+  const sx = Math.max(0, Math.min(vw - side, cx - side / 2));
+  const sy = Math.max(0, Math.min(vh - side, cy - side / 2));
+  const sw = Math.min(side, vw - sx);
+  const sh = Math.min(side, vh - sy);
+  roiCtx.save();
+  if (mirrored) {
+    roiCtx.translate(88, 0);
+    roiCtx.scale(-1, 1);
+  }
+  roiCtx.drawImage(video, sx, sy, sw, sh, 0, 0, 88, 88);
+  roiCtx.restore();
+  // Convert 88x88 thumbnail to BT.601 luma so speaker sees exact model-view lighting & framing.
+  const img = roiCtx.getImageData(0, 0, 88, 88);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const y = (77 * d[i] + 150 * d[i + 1] + 29 * d[i + 2]) >> 8;
+    d[i] = d[i + 1] = d[i + 2] = y;
+  }
+  roiCtx.putImageData(img, 0, 0);
+}
+
+function renderQuality(msg, fullBox) {
   const live = !!stream && mode !== "sample" && ["preview", "count", "recording", "free"].includes(phase);
   el("readiness").hidden = !live;
   if (!live) {
@@ -116,15 +239,22 @@ function renderQuality(msg) {
   else if (issues.has("mouth_edge")) setCue("qFace", "bad", "嘴部偏边");
   else if (issues.has("too_far")) setCue("qFace", "warn", "请靠近镜头");
   else if (issues.has("high_res")) setCue("qFace", "warn", "分辨率偏高");
-  else setCue("qFace", "ok", "位置佳");
+  else setCue("qFace", "ok", "距离佳");
 
-  // 2. Head pose cue
-  if (!face) setCue("qPose", "", "角度待检");
+  // 2. Horizontal head pose (yaw & roll)
+  if (!face) setCue("qPose", "", "水平待检");
   else if (issues.has("yaw")) setCue("qPose", "warn", "请正对镜头");
   else if (issues.has("roll")) setCue("qPose", "warn", "头部略倾");
   else setCue("qPose", "ok", "正脸佳");
 
-  // 3. Lighting & auto-exposure stability cue
+  // 3. Camera pitch cue (low laptop camera angle vs eye-level GRID framing)
+  if (!face) setCue("qPitch", "", "俯仰待检");
+  else if (issues.has("pitch")) {
+    const lowCam = typeof q?.pitch === "number" ? q.pitch < 0.25 : true;
+    setCue("qPitch", "warn", lowCam ? "镜头过低·抬高平视" : "角度偏高·请平视");
+  } else setCue("qPitch", "ok", "平视佳");
+
+  // 4. Lighting & auto-exposure stability cue
   const bright = typeof q?.brightness === "number" ? q.brightness : null;
   const aeJump = bright !== null && lastBright !== null && Math.abs(bright - lastBright) > 18;
   if (bright !== null) lastBright = lastBright === null ? bright : lastBright * 0.7 + bright * 0.3;
@@ -135,7 +265,7 @@ function renderQuality(msg) {
   else if (aeJump) setCue("qLight", "warn", "光线波动");
   else setCue("qLight", "ok", "光线稳定");
 
-  // 4. Sharpness cue
+  // 5. Sharpness cue
   if (!face) setCue("qSharp", "", "清晰度待检");
   else if (issues.has("blurry")) setCue("qSharp", "warn", "略模糊·稳住头部");
   else setCue("qSharp", "ok", "清晰");
@@ -144,10 +274,12 @@ function renderQuality(msg) {
   const needGuide = phase === "preview" && (!face || issues.has("too_far") || issues.has("mouth_edge"));
   el("guideFrame").hidden = !needGuide;
 
+  // Update optional client-side 88x88 grayscale mouth ROI preview
+  drawRoiThumbnail(fullBox);
+
   // Calm EMA-smoothed live mouth ROI bounding box mapped onto object-fit:contain video rect
-  const box = q?.mouth_box;
   const mouthEl = el("mouthBox");
-  if (!box || box.length !== 4 || !video.videoWidth || !video.videoHeight) {
+  if (!fullBox || fullBox.length !== 4 || !video.videoWidth || !video.videoHeight) {
     mouthEl.hidden = true;
     smoothBox = null;
     return;
@@ -158,8 +290,8 @@ function renderQuality(msg) {
   if (!cw || !ch) { mouthEl.hidden = true; return; }
   const alpha = phase === "recording" ? 0.25 : 0.4;
   smoothBox = smoothBox
-    ? smoothBox.map((v, i) => v * (1 - alpha) + box[i] * alpha)
-    : box.slice();
+    ? smoothBox.map((v, i) => v * (1 - alpha) + fullBox[i] * alpha)
+    : fullBox.slice();
   const scale = Math.min(cw / video.videoWidth, ch / video.videoHeight);
   const drawW = video.videoWidth * scale;
   const drawH = video.videoHeight * scale;
@@ -195,13 +327,16 @@ function showPhase(next) {
   el("tempo").disabled = locked;
   el("auto").disabled = saving;
   el("helpBtn").disabled = el("werHelp").disabled = busy;
+  el("roiToggle").hidden = !stream || sample;
+  el("roiToggle").setAttribute("aria-pressed", String(showRoiPreview));
   el("mirrorBtn").hidden = !stream || sample;
   el("mirrorBtn").setAttribute("aria-pressed", String(mirrored));
   el("stopBtn").hidden = (paused && phase !== "opening") || phase === "sampleDone";
   el("stopBtn").disabled = saving;
   el("stopBtn").querySelector("span").textContent = sample ? "结束示例" : "关闭镜头";
   el("example").hidden = !paused || !connected || locked;
-  el("plate").textContent = sample ? "Fig. 01 · 示例" : stream ? "Live · 彩色" : document.querySelector(".still img") ? "Fig. 01 · 示例" : "GRID";
+  const hdCrop = !!stream && !sample && activeCrop?.cropped;
+  el("plate").textContent = sample ? "Fig. 01 · 示例" : hdCrop ? "Live · 720p" : stream ? "Live · 彩色" : document.querySelector(".still img") ? "Fig. 01 · 示例" : "GRID";
   el("countdown").hidden = phase !== "count";
   el("timeline").hidden = phase !== "recording";
   if (!stream || sample || !["preview", "count", "recording", "free"].includes(phase)) {
@@ -255,9 +390,12 @@ function newPrompt() {
     phrase[3] = letterBag.splice(Math.floor(Math.random() * letterBag.length), 1)[0];
   } while (phrase.join(" ") === previous || historyRows.some(row => row.reference === phrase.join(" ")));
   el("promptTitle").textContent = "跟读  /  " + String(historyRows.length + 1).padStart(2, "0");
-  el("prompt").replaceChildren(...phrase.map(word => {
+  el("prompt").replaceChildren(...phrase.map((word, idx) => {
     const span = document.createElement("span");
     span.textContent = word;
+    if (idx === 3 && word.toLowerCase() === "z") {
+      span.dataset.phonetic = "(zed)";
+    }
     return span;
   }));
   resetPrompt();
@@ -274,6 +412,7 @@ function resetPrompt() {
   el("basePrediction").replaceChildren();
   el("clipDelta").textContent = "";
   for (const word of el("prompt").children) word.className = "";
+  resetCadence();
 }
 
 function wordErrors(refWords, hypWords) {
@@ -374,6 +513,7 @@ function result(msg) {
     });
   }
 
+  resetCadence();
   status("本句结束", "朗读无误请记分，自动更新总体 WER", "ready");
   showPhase("feedback");
   autoAdvance();
@@ -599,17 +739,25 @@ function pump() {
     const presented = meta?.expectedDisplayTime ?? now;
     const mediaMs = (meta?.mediaTime ?? video.currentTime) * 1000;
     let time = preview ? presented : mediaMs;
+    const captureLimit = duration + POST_ROLL;
     if (task === "recording") {
       if (frameClock === null) frameClock = mediaMs - Math.max(0, presented - recordStart);
       time = mediaMs - frameClock;
     }
-    if (time < 0 || task === "recording" && time >= duration) return;
+    if (time < 0 || task === "recording" && time >= captureLimit) return;
     const slot = Math.round(time / (preview ? 115 : 40));
-    if (slot <= lastSlot || inflight >= 5 || encoding || socket.bufferedAmount > 400000) return;
+    const maxInflight = task === "recording" ? 10 : 5;
+    const maxBuffered = task === "recording" ? 600000 : 400000;
+    if (slot <= lastSlot || inflight >= maxInflight || encoding || socket.bufferedAmount > maxBuffered) return;
     lastSlot = slot;
     const id = seq;
-    const ms = preview ? PREVIEW : Math.min(Math.round(time), task === "recording" ? duration - 1 : PREVIEW - 1);
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const ms = preview ? PREVIEW : Math.min(Math.round(time), task === "recording" ? captureLimit - 1 : PREVIEW - 1);
+    const rect = computeUploadRect(video.videoWidth, video.videoHeight);
+    if (canvas.width !== rect.cw || canvas.height !== rect.ch) {
+      canvas.width = rect.cw;
+      canvas.height = rect.ch;
+    }
+    context.drawImage(video, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, rect.cw, rect.ch);
     const data = new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", .92));
     encoding = data;
     data.then(blob => {
@@ -617,6 +765,7 @@ function pump() {
       if (!blob || id !== seq || !connected || preview && phase === "recording") return;
       const header = new ArrayBuffer(4);
       new DataView(header).setUint32(0, ms, true);
+      sentCrops.push(rect);
       socket.send(new Blob([header, blob]));
       inflight++;
     });
@@ -636,6 +785,9 @@ function clearMedia() {
   clearInterval(autoTimer);
   stopPump();
   hideOverlays();
+  activeCrop = null;
+  sentCrops = [];
+  lostFaceFrames = 0;
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null;
   video.onended = video.onerror = null;
@@ -688,7 +840,7 @@ async function openMedia(sample = false) {
       sampleText = "";
     } else {
       const media = await navigator.mediaDevices.getUserMedia({
-        video:{width:{ideal:640}, height:{ideal:480}, frameRate:{ideal:25, max:30}, facingMode:"user"},
+        video:{width:{ideal:1280}, height:{ideal:720}, frameRate:{ideal:25, max:30}, facingMode:"user"},
         audio:false
       });
       if (id !== seq) { media.getTracks().forEach(t => t.stop()); return; }
@@ -712,9 +864,9 @@ async function openMedia(sample = false) {
       clearTimeout(timeout);
     }
     if (id !== seq) return;
-    const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.round(video.videoWidth * scale);
-    canvas.height = Math.round(video.videoHeight * scale);
+    const initRect = computeUploadRect(video.videoWidth, video.videoHeight);
+    canvas.width = initRect.cw;
+    canvas.height = initRect.ch;
     showPhase(sample ? "sample" : training() ? "preview" : "free");
     status(sample ? "播放示例" : "彩色画面已开启", sample ? "正在读取口型" : "请正对镜头");
     pump();
@@ -760,13 +912,19 @@ function countdown() {
   duration = Number(el("tempo").value);
   const id = seq;
   const start = performance.now();
-  status("准备跟读", "倒计时结束后，跟随红色提示朗读", "ready");
+  status("准备跟读", "倒计时结束后，一口气连贯朗读六词", "ready");
   showPhase("count");
   function step(now) {
     if (id !== seq || phase !== "count") return;
-    const left = Math.ceil((start + 3000 - now) / 1000);
+    const remaining = start + 3000 - now;
+    const left = Math.ceil(remaining / 1000);
     if (left > 0) {
       el("countdown").textContent = left;
+      const leadFrac = Math.max(0, Math.min(1, (3000 - remaining) / 3000)) * 0.157;
+      setCadenceProgress(leadFrac, "lead active", "即将开始 · 正常音量一口气连读", "倒计时 " + left);
+      if (remaining <= 900 && el("prompt").children[0]) {
+        el("prompt").children[0].className = "readyNext";
+      }
       clockHandle = requestAnimationFrame(step);
       return;
     }
@@ -780,7 +938,7 @@ function countdown() {
     recordStart = performance.now();
     send("begin", {duration});
     showPhase("recording");
-    status("跟读中", "准备", "recording");
+    status("跟读中", "准备 — 即将朗读第 1 词", "recording");
     el("timeline").firstElementChild.style.transform = "scaleX(0)";
     clockHandle = requestAnimationFrame(highlight);
   }
@@ -790,19 +948,37 @@ function countdown() {
 async function highlight(now) {
   if (phase !== "recording") return;
   const elapsed = Math.max(0, now - recordStart);
+  const totalWindow = duration + POST_ROLL;
   const ref = elapsed * 3000 / duration;
   const words = el("prompt").children;
-  for (let i = 0; i < words.length; i++)
-    words[i].className = ref < boundaries[i] ? "" : ref < boundaries[i+1] ? "now" : "done";
-  el("timeline").firstElementChild.style.transform = "scaleX(" + Math.min(1, elapsed / duration) + ")";
-  el("hint").textContent = ref < boundaries[0] ? "准备" : ref < boundaries[6] ? "跟随高亮朗读" : "停，请保持正脸";
+  for (let i = 0; i < words.length; i++) {
+    if (ref < boundaries[0] && i === 0) words[i].className = "readyNext";
+    else words[i].className = ref < boundaries[i] ? "" : ref < boundaries[i + 1] ? "now" : "done";
+  }
+  el("timeline").firstElementChild.style.transform = "scaleX(" + Math.min(1, elapsed / totalWindow) + ")";
   if (elapsed < duration) {
+    const frac = Math.min(1, elapsed / duration);
+    const label = ref < boundaries[0] ? "准备" : ref < boundaries[6] ? "连贯朗读中" : "收口停顿";
+    const note = ref < boundaries[0]
+      ? "盯住第 1 词，准备一口气连读"
+      : ref < boundaries[6]
+      ? "正常音量一口气连读，词间不停顿"
+      : "最后一个词结束后自然闭口";
+    setCadenceProgress(frac, "active", note, label);
+    el("hint").textContent = ref < boundaries[0] ? "准备 — 即将朗读第 1 词" : ref < boundaries[6] ? "一口气连贯朗读，词间不停顿" : "收口停顿，保持正脸";
+  } else {
+    const leftMs = Math.max(0, totalWindow - elapsed);
+    setCadenceProgress(1, "tail active", "尾词保护缓冲中，自然读完即可", "收尾 +" + (leftMs / 1000).toFixed(1) + "s");
+    el("hint").textContent = "尾词保护缓冲中，自然读完即可";
+  }
+  if (elapsed < totalWindow) {
     clockHandle = requestAnimationFrame(highlight);
     return;
   }
   const id = seq;
   showPhase("processing");
   status("朗读结束", "正在同步推理 Base 与 Few-Shot…");
+  setCadenceProgress(1, "tail", "正在推理 Base 与 Few-Shot…", "识别中");
   if (encoding) await encoding;
   if (seq === id && phase === "processing") send("end");
 }
@@ -811,7 +987,25 @@ function onFrame(msg) {
   inflight = Math.max(0, inflight - 1);
   const now = performance.now();
   if (msg.face) lastSeen = now;
-  renderQuality(msg);
+  const sentRect = sentCrops.shift() || {
+    sx: 0, sy: 0, sw: video.videoWidth || 1, sh: video.videoHeight || 1, cropped: false
+  };
+  let fullBox = null;
+  const rawBox = msg.quality?.mouth_box;
+  if (rawBox && rawBox.length === 4 && video.videoWidth && video.videoHeight) {
+    fullBox = [
+      Math.max(0, Math.min(1, (sentRect.sx + rawBox[0] * sentRect.sw) / video.videoWidth)),
+      Math.max(0, Math.min(1, (sentRect.sy + rawBox[1] * sentRect.sh) / video.videoHeight)),
+      Math.max(0, Math.min(1, (rawBox[2] * sentRect.sw) / video.videoWidth)),
+      Math.max(0, Math.min(1, (rawBox[3] * sentRect.sh) / video.videoHeight))
+    ];
+  }
+  const hadCrop = !!activeCrop?.cropped;
+  updateActiveCrop(fullBox, video.videoWidth, video.videoHeight);
+  if (hadCrop !== !!activeCrop?.cropped && stream && mode !== "sample") {
+    el("plate").textContent = activeCrop?.cropped ? "Live · 720p" : "Live · 彩色";
+  }
+  renderQuality(msg, fullBox);
   const qOk = msg.quality ? msg.quality.ok : msg.face;
   if (phase === "preview") {
     const readyBefore = goodFrames >= 2;
@@ -917,6 +1111,11 @@ el("guidedTab").onclick = () => switchTab("guided");
 el("freeTab").onclick = () => switchTab("free");
 el("example").onclick = () => openMedia(true);
 el("stopBtn").onclick = () => closeCamera();
+el("roiToggle").onclick = () => {
+  showRoiPreview = !showRoiPreview;
+  el("roiToggle").setAttribute("aria-pressed", String(showRoiPreview));
+  if (!showRoiPreview && el("roiPreview")) el("roiPreview").hidden = true;
+};
 el("mirrorBtn").onclick = () => {
   mirrored = !mirrored;
   el("view").classList.toggle("unmirrored", !mirrored);

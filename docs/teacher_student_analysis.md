@@ -19,7 +19,7 @@ Teacher经过外部预训练和GRID训练。两款学生模型均使用GRID和Lo
 
 ![三种模型在注意力贪心和CTC Viterbi解码下的词错误率与字符错误率](grid_model_comparison.png)
 
-StudentC-TF4的推理参数量比Teacher少约94%。下表给出相同解码方式下两者的错误率差值（StudentC-TF4减Teacher）。
+下表根据[模型对比表](https://github.com/awei0726/26_CV_visual-recognition/blob/ea022aefc0d174d175ea815b1b1b7742f73308ba/docs/comparison.csv)计算相同解码方式下的错误率差值（StudentC-TF4减Teacher）。
 
 | 解码方式 | WER差值（百分点） | CER差值（百分点） |
 | --- | ---: | ---: |
@@ -27,8 +27,6 @@ StudentC-TF4的推理参数量比Teacher少约94%。下表给出相同解码方�
 | CTC Viterbi | 3.884 | 2.248 |
 
 两种解码方式下，Teacher的错误率均最低，Student-D次之。采用带GRID语法约束的CTC Viterbi时，StudentC-TF4与Teacher的WER差距比注意力贪心时小0.291个百分点。
-
-在相同的CTC Viterbi解码设置下，早期64×64版StudentC-TF2和TF4的WER分别为11.488%和10.554%。两者相差0.934个百分点，TF4多约77.9万参数。新版TF4的参数量仍为315.2万，WER降至8.992%。新版同时调整了输入尺寸、预处理和训练轮数，1.562个百分点的降幅反映了这些变化的综合效果。[模型对比表](https://github.com/awei0726/26_CV_visual-recognition/blob/ea022aefc0d174d175ea815b1b1b7742f73308ba/docs/comparison.csv)
 
 ## 推理消融与权重对照
 

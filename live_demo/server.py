@@ -25,7 +25,7 @@ ASSETS = ROOT / "output/live-assets"
 sys.path.insert(0, str(ROOT))
 
 from live_demo.adapt import MIN_SHOTS, Personal, optimize_cpu
-from live_demo.capture import Endpoint, sample_clip, track_with_quality
+from live_demo.capture import POST_ROLL_MS, Endpoint, sample_clip, track_with_quality
 from student.tf4 import StudentCTripleKD
 from student.tf4_utils import GridCorrector, build_slot_vocab, edit_distance, read_jsonl
 
@@ -68,6 +68,7 @@ class Session:
         self.mode = "guided"
         self.frames = None
         self.duration = 3000
+        self.post_roll = POST_ROLL_MS
         self.retry = False
         self.last_ms = -1
         self.sequence = 0
@@ -108,7 +109,7 @@ class Session:
         self.endpoint.clear()
         self.last_ms = -1
 
-    def start(self, duration):
+    def start(self, duration, post_roll=POST_ROLL_MS):
         if (
             self.mode != "guided"
             or self.frames is not None
@@ -117,8 +118,11 @@ class Session:
             raise ValueError("Cannot start recording")
         if duration not in (3000, 3600):
             raise ValueError("Invalid duration")
+        if not isinstance(post_roll, int) or not 0 <= post_roll <= POST_ROLL_MS:
+            raise ValueError("Invalid post_roll")
         self.frames = []
         self.duration = duration
+        self.post_roll = post_roll
         self.last_ms = -1
         self.retry = False
 
@@ -128,8 +132,8 @@ class Session:
         self.last_ms = ms
         if self.mode != "guided":
             return self.endpoint.step(obs, ms)
-        if obs is not None and self.frames is not None and ms < self.duration:
-            if len(self.frames) < 110:
+        if obs is not None and self.frames is not None and ms < self.duration + self.post_roll:
+            if len(self.frames) < 160:
                 self.frames.append(obs)
         return None
 
@@ -306,7 +310,9 @@ class Demo:
                     elif data["seq"] != session.sequence:
                         continue
                     elif op == "begin":
-                        session.start(data["duration"])
+                        session.start(
+                            data["duration"], data.get("post_roll", POST_ROLL_MS)
+                        )
                     elif op == "end" and session.frames is not None:
                         frames, session.frames = session.frames, None
                         await recognize(frames)

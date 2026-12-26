@@ -37,6 +37,7 @@
       <div class="viewTop line">
         <div class="badge" id="badge"><i></i><span id="cameraStatus">摄像头已关闭</span></div>
         <div class="viewControls">
+          <button id="roiToggle" aria-pressed="false" hidden><span>ROI</span></button>
           <button id="mirrorBtn" aria-pressed="true" hidden><span>镜像</span></button>
           <button id="stopBtn" hidden><span>关闭镜头</span></button>
           <button id="example">播放示例 <span aria-hidden="true">↗</span></button>
@@ -47,12 +48,17 @@
         <video id="video" playsinline muted disablepictureinpicture></video>
         <div id="guideFrame" class="guideFrame" aria-hidden="true" hidden><span>请将面部置于框内</span></div>
         <div id="mouthBox" class="mouthBox" aria-hidden="true" hidden><span>ROI</span></div>
+        <div id="roiPreview" class="roiPreview" aria-label="88×88 模型嘴部视野预览" hidden>
+          <canvas id="roiCanvas" width="88" height="88"></canvas>
+          <span>88×88 视野</span>
+        </div>
         <div id="countdown" aria-live="polite" hidden></div>
         <div id="timeline" hidden><i></i></div>
       </div>
       <div id="readiness" class="readiness" aria-live="polite" hidden>
         <span id="qFace" class="cue"><i></i><b>人脸</b></span>
-        <span id="qPose" class="cue"><i></i><b>角度</b></span>
+        <span id="qPose" class="cue"><i></i><b>水平</b></span>
+        <span id="qPitch" class="cue"><i></i><b>俯仰</b></span>
         <span id="qLight" class="cue"><i></i><b>光线</b></span>
         <span id="qSharp" class="cue"><i></i><b>清晰</b></span>
       </div>
@@ -72,6 +78,19 @@
           <button id="shuffleBtn">换一句 <span aria-hidden="true">↗</span></button>
         </div>
         <div class="words" id="prompt" lang="en" aria-live="polite"></div>
+        <div id="cadence" class="cadence">
+          <div class="cadenceTrack" aria-hidden="true">
+            <span class="cadenceZone zoneLead"></span>
+            <span class="cadenceZone zoneSpeech"></span>
+            <span class="cadenceZone zoneTail"></span>
+            <i id="cadenceFill"></i>
+            <b id="cadenceCursor"></b>
+          </div>
+          <div class="cadenceMeta">
+            <span id="cadenceNote">正常音量一口气连读，词间不停顿</span>
+            <span id="cadencePhase" class="cadencePhase"></span>
+          </div>
+        </div>
         <div class="feedback">
           <div class="heading line">
             <h3 class="predHeader"><span id="predTitle">Few-Shot 识别</span><span id="latencyTag" class="latency" hidden></span></h3>
@@ -181,8 +200,8 @@
 <dialog id="guide">
   <div class="dialogTitle"><h2>使用说明</h2><button id="dismiss" aria-label="关闭说明">关闭 ×</button></div>
   <h3>01　课堂实时演示与摄像头</h3>
-  <p>开启摄像头后显示彩色实时画面，下方状态条实时监测人脸位置、头部角度、面部光线稳定性与清晰度；嘴部柔和框标注模型提取的 ROI 区域。演示时尽量保持头部稳定、避免背光或强光闪烁；点击「镜像」可按需要切换镜像预览（不影响识别精度）。</p>
-  <p>点击「开始跟读」（或按空格键），倒计时结束后跟随红色高亮从左到右朗读，最后一词结束后闭口停顿。自己读对了就记分，读错或被打断可按 R 键重读。换人演示请先清空记录。</p>
+  <p>开启摄像头后显示 720p 彩色实时画面，系统在锁定人脸后自动上传高清面部区域以保证嘴部清晰度。下方状态条实时监测人脸距离、水平角度、镜头俯仰、光线稳定与画面清晰度；可点击「ROI」查看模型实际看到的 88×88 嘴部灰度视野，点击「镜像」按需切换预览方向。</p>
+  <p>尽量将笔记本摄像头垫高至与视线平齐、避免背光或强光闪烁。点击「开始跟读」（或按空格键），跟随连续节奏条以正常说话音量一口气连贯读完六个词（词间不停顿，无需默读或夸张口型；英式发音中字母 Z 读作 zed，数字 0 读作 zero）。系统自带 0.7 秒尾词保护缓冲，防止第六词被截断。</p>
   <h3>02　总体平均 WER 与 Few-Shot 对比</h3>
   <p>总体平均 WER = 累计总错词数 ÷ 累计参考词总数（将所有已记分句子的替换、删除、插入词数累加后统一计算，而非单句简单平均）。两句共 12 词错 1 词时，总体平均 WER 为 8.33%；手动记为漏识别算错 6 个词。</p>
   <p>页面同步展示冻结的 Base 基线模型与 Few-Shot 自适应模型的总体平均 WER 及其差值 Δ（负值表示 Few-Shot 错词率更低、性能提升）。累计满 3 句有效跟读后后台自动完成自适应，第 4 句起即可直观看到 Base 与 Few-Shot 的实时性能差异，若出现退化将自动保护回退。</p>

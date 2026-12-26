@@ -11,7 +11,8 @@ import torch
 
 from server import PREVIEW, Session, load_model
 from live_demo.adapt import (
-    ADABN_BLEND,
+    ADABN_BLENDS,
+    ADABN_CLIPS,
     MIN_SHOTS,
     POISON_CTC_LOSS,
     REPLAY_LIMIT,
@@ -19,12 +20,15 @@ from live_demo.adapt import (
     Personal,
     Prediction,
     calibrate_visual,
+    stage2_features,
 )
 from live_demo.capture import (
+    POST_ROLL_MS,
     Endpoint,
     Frame,
     aligned_rois,
     sample_clip,
+    speech_active_end,
     stabilize_exposure,
     track_with_quality,
 )
@@ -88,6 +92,35 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(short.trainable)
         self.assertEqual(short.roi.shape, (75, 88, 88))
 
+    @patch(
+        "live_demo.capture.aligned_rois",
+        side_effect=lambda frames: np.stack([f.gray for f in frames]),
+    )
+    def test_post_roll_tail_protection_conditional(self, _align):
+        # 1) Normal GRID pace: speech stops at 2200ms (frame 55), post-roll continues to 3680ms.
+        #    Resampling MUST stay [0 .. 3000ms] unchanged (zero regression on clean clips).
+        normal_frames = [
+            frame(i, active=10 <= i <= 55, val=100 + (0 if i < 75 else 2))
+            for i in range(93)
+        ]
+        self.assertLessEqual(speech_active_end(normal_frames), 2500.0)
+        clip_norm, hint = sample_clip(normal_frames, duration=3000)
+        self.assertIsNone(hint)
+        self.assertTrue(clip_norm.trainable)
+        self.assertEqual(int(clip_norm.roi[-1, 0, 0]), 100)
+
+        # 2) Delayed/slow speaker: speech continues past 2500ms up to 3200ms (frame 80),
+        #    post-roll extends to 3680ms (frame 92). Resampling MUST include frames past 3000ms!
+        late_frames = [
+            frame(i, active=20 <= i <= 80, val=100 if i < 75 else 104)
+            for i in range(93)
+        ]
+        self.assertGreater(speech_active_end(late_frames), 2500.0)
+        clip_late, hint = sample_clip(late_frames, duration=3000)
+        self.assertIsNone(hint)
+        self.assertTrue(clip_late.trainable)
+        self.assertEqual(int(clip_late.roi[-1, 0, 0]), 104)
+
     def test_exposure_stabilization_gated(self):
         rng = np.random.default_rng(7)
         base = rng.integers(90, 150, (75, 88, 88), dtype=np.uint8)
@@ -100,7 +133,7 @@ class CaptureTests(unittest.TestCase):
         self.assertGreater(float(np.ptp(drifted.mean(axis=(1, 2)))), 40.0)
         self.assertLess(float(np.ptp(fixed.mean(axis=(1, 2)))), 6.0)
 
-    def test_track_with_quality_color_and_issues(self):
+    def test_track_with_quality_color_pitch_and_issues(self):
         img = np.full((480, 640, 3), 20, dtype=np.uint8)  # dark flat color frame
         jpg = cv2.imencode(".jpg", img)[1].tobytes()
         empty_mesh = SimpleNamespace(
@@ -112,13 +145,16 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(quality["ok"])
         self.assertIn("no_face", quality["issues"])
         self.assertIsNone(quality["mouth_box"])
+        self.assertIsNone(quality["pitch"])
 
-        # Synthetic landmarks centered on the dark blurred frame.
+        # Synthetic landmarks centered on the dark blurred frame with low-camera pitch (<0.20) & roll.
         lms = [SimpleNamespace(x=0.5, y=0.5) for _ in range(468)]
-        # Outer eye corners (33, 263) separated by 96px, slightly tilted by ~20 deg
+        # Outer eye corners (33, 263) separated by ~96px, tilted by ~20 deg
         lms[33] = SimpleNamespace(x=0.40, y=0.38)
         lms[263] = SimpleNamespace(x=0.55, y=0.45)
-        lms[1] = SimpleNamespace(x=0.475, y=0.50)
+        # Nose close to eye_mid vertically while chin is far below -> pitch < 0.20 (low webcam!)
+        lms[1] = SimpleNamespace(x=0.475, y=0.43)
+        lms[152] = SimpleNamespace(x=0.475, y=0.78)
         for idx in (
             61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91,
             78, 82, 13, 312, 308, 317, 14, 87, 197, 2, 133, 362,
@@ -135,7 +171,10 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(quality["ok"])
         self.assertIn("too_dark", quality["issues"])
         self.assertIn("roll", quality["issues"])
+        self.assertIn("pitch", quality["issues"])
         self.assertIn("blurry", quality["issues"])
+        self.assertLess(quality["pitch"], 0.20)
+        self.assertGreater(quality["eye_px"], 90.0)
         self.assertEqual(len(quality["mouth_box"]), 4)
 
     def test_aligned_rois_centroid_smoothing_handles_jitter(self):
@@ -193,7 +232,7 @@ class SessionTests(unittest.TestCase):
         self.session = Session(self.model, self.slots, enable_adabn=False)
         self.p = self.session.person
 
-    def test_only_local_norms_and_tcn_bn_change(self):
+    def test_v4_clean_local_weights_only_and_frozen_ctc_head(self):
         original = {k: v.clone() for k, v in self.model.state_dict().items()}
         self.assertTrue(
             all(
@@ -206,7 +245,6 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.p.learn(GOOD)
 
-        # Feed MIN_SHOTS valid predictions (with low synthetic loss so anti-poison gate allows them).
         for i in range(MIN_SHOTS):
             pred = self.p.predict_pair(self.video)
             self.assertEqual(pred.text, pred.base)
@@ -221,7 +259,7 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.p.is_adapted)
         self.assertEqual(self.p.state, "active")
 
-        tcn_adapt, tf_adapt = self.p.active
+        vis_adapt, tcn_adapt, tf_adapt = self.p.active
         tf_changed = [
             k
             for k, v in tf_adapt.state_dict().items()
@@ -232,9 +270,13 @@ class SessionTests(unittest.TestCase):
             for k, v in tcn_adapt.state_dict().items()
             if not torch.equal(v, self.model.encoder.tcn.state_dict()[k])
         ]
+        vis_conv_changed = not torch.equal(
+            vis_adapt["conv"].weight, self.model.encoder.spatial_cnn[3].weight
+        )
         self.assertTrue(tf_changed)
         self.assertTrue(all("norm" in k for k in tf_changed))
         self.assertTrue(all(("bn1" in k or "bn2" in k) for k in tcn_changed))
+        self.assertTrue(vis_conv_changed)
         self.assertTrue(
             all(torch.equal(v, original[k]) for k, v in self.model.state_dict().items())
         )
@@ -255,8 +297,37 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(other.active)
         self.assertFalse(other.seen)
 
+    def test_incremental_multiclip_softadabn_and_reextraction(self):
+        original = {k: v.clone() for k, v in self.model.state_dict().items()}
+        s = Session(self.model, self.slots, enable_adabn=True)
+        p = s.person
+        for i in range(ADABN_CLIPS + 1):
+            clip = np.random.default_rng(100 + i).integers(
+                20, 220, (75, 88, 88), dtype=np.uint8
+            )
+            p.predict_pair(clip)
+            p.pending.base_ctc_lp = None
+            s.confirm(label(i))
+            expected_n = min(i + 1, ADABN_CLIPS)
+            self.assertEqual(p.adabn_calibrated_count, expected_n)
+            self.assertIsNotNone(p.visual)
+        # After ADABN_CLIPS, raw_roi copies are freed and Clip #1 feature matches current visual stem.
+        self.assertTrue(all(item[3] is None for item in p.samples))
+        clip0 = np.random.default_rng(100).integers(
+            20, 220, (75, 88, 88), dtype=np.uint8
+        )
+        expected_s2 = stage2_features(self.model.encoder, clip0, visual=p.visual)
+        self.assertTrue(torch.allclose(p.samples[0][1], expected_s2, atol=1e-4))
+        self.assertTrue(
+            all(torch.equal(v, original[k]) for k, v in self.model.state_dict().items())
+        )
+
     def test_shadow_rollback_and_recovery(self):
-        self.p.active = (self.model.encoder.tcn, self.model.encoder.transformer)
+        scnn = self.model.encoder.spatial_cnn
+        dummy_vis = torch.nn.ModuleDict(
+            {"conv": scnn[3], "bn": scnn[4], "act": scnn[5], "pool": self.model.encoder.spatial_pool}
+        )
+        self.p.active = (dummy_vis, self.model.encoder.tcn, self.model.encoder.transformer)
         self.p.use_adapted = True
         self.assertTrue(self.p.is_adapted)
         # Adapted worse than base for SHADOW_MIN clips -> rolls back to fallback.
@@ -280,7 +351,6 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.p.state, "active")
 
     def test_anti_poisoning_gate_skips_mismatched_clip(self):
-        # Craft uniform-wrong CTC log-probs that produce huge loss (> POISON_CTC_LOSS).
         bad_lp = torch.full((75, 41), -10.0)
         bad_lp[:, 0] = -0.001
         self.p.pending = Prediction(
@@ -289,7 +359,7 @@ class SessionTests(unittest.TestCase):
             adapted=False,
             adapted_text=BAD,
             base_ctc_lp=bad_lp,
-            feature=torch.zeros(2, 75, 224),
+            feature=torch.zeros(2, 75, 128, 6, 6),
         )
         self.assertGreater(
             self.p._base_ctc_loss(bad_lp, [2, 3, 4, 5, 6, 7]), POISON_CTC_LOSS
@@ -301,7 +371,7 @@ class SessionTests(unittest.TestCase):
 
     def test_soft_adabn_calibration_is_local_and_fused(self):
         original = {k: v.clone() for k, v in self.model.state_dict().items()}
-        cal = calibrate_visual(self.model, self.video, blend=ADABN_BLEND)
+        cal = calibrate_visual(self.model, [self.video, self.video], blend=ADABN_BLENDS[1])
         self.assertIsNotNone(cal)
         f3d, scnn = cal
         p = Personal(self.model, self.grammar, enable_adabn=False)
@@ -325,14 +395,14 @@ class SessionTests(unittest.TestCase):
                 adapted=False,
                 adapted_text=GOOD,
                 base_ctc_lp=None,
-                feature=torch.zeros(2, 75, 224),
+                feature=torch.zeros(2, 75, 128, 6, 6),
             )
             p.learn(label(i))
         trainer.submit.assert_called_once()
-        self.assertEqual(len(trainer.submit.call_args.args[2]), MIN_SHOTS)
+        self.assertEqual(len(trainer.submit.call_args.args[5]), MIN_SHOTS)
         self.assertEqual(p.state, "adapting")
         p.cancel()
-        job.set_result((object(), object()))
+        job.set_result((None, None, (object(), object(), object())))
         p.predict(self.video, trainable=False, guided=False)
         self.assertIsNone(p.pending)
         self.assertIsNone(p.active)
@@ -347,7 +417,6 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(s0["delta_wer"])
         self.assertNotIn("exact", s0)
 
-        # Clip 1: Base gets 2 errors, Few-Shot gets 0 errors (adapted=True).
         self.p.pending = Prediction(
             text=GOOD, base="BIN BLUE AT V FIVE SOON", adapted=True, adapted_text=GOOD
         )
@@ -359,7 +428,6 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(row1["words"], 6)
         self.assertTrue(row1["adapted"])
 
-        # Clip 2: Missed utterance -> 6 errors for BOTH Base and Few-Shot.
         with self.assertRaises(ValueError):
             s.confirm(label(0), missed=True)
         self.assertEqual(s.recognize([])["type"], "retry")
@@ -368,7 +436,6 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(row2["base_errors"], 6)
         self.assertTrue(row2["missed"])
 
-        # Overall average WER: Base = 8/12 = 66.6667%, Few-Shot = 6/12 = 50.0%, Delta = -16.6667 pp.
         summ = s.summary()
         self.assertEqual(summ["count"], 2)
         self.assertEqual(summ["total_words"], 12)
@@ -387,15 +454,17 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.p.seen)
         self.assertIsNone(s.summary()["base_wer"])
 
-    def test_capture_isolation(self):
+    def test_capture_isolation_and_post_roll_budget(self):
         s = self.session
         s.select("guided", 1)
-        s.start(3000)
+        s.start(3000, post_roll=700)
         for i in range(10):
             s.add(frame(i), i * 40)
-        s.add(frame(9), 360)
+        # Accepts post-roll timestamp within duration + 700, rejects past duration + 700.
+        s.add(frame(85, ms=3400), 3400)
+        s.add(frame(95, ms=3700), 3700)
         s.add(frame(10), PREVIEW)
-        self.assertEqual(len(s.frames), 10)
+        self.assertEqual(len(s.frames), 11)
         s.select("free", 2)
         self.assertIsNone(s.frames)
         with self.assertRaises(ValueError):
@@ -405,6 +474,8 @@ class SessionTests(unittest.TestCase):
         s.select("guided", 3)
         with self.assertRaises(ValueError):
             s.start(0)
+        with self.assertRaises(ValueError):
+            s.start(3000, post_roll=POST_ROLL_MS + 100)
 
 
 if __name__ == "__main__":

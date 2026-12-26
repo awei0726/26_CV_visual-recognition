@@ -13,6 +13,8 @@ REFERENCE = np.load(MEAN_FACE_PATH)[list(IBUG_STABLE_IDX)].astype("f")
 POINT_IDS = FM_ALL28_IDX + (13, 14, 61, 291, 0, 17, 82, 87)
 FRAMES = 75
 STEP_MS = 40
+POST_ROLL_MS = 800
+MOTION_WEIGHTS = np.array([1.0, 0.65, 0.8, 1.0], dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -40,7 +42,9 @@ def _quality(
     sharpness: float | None = None,
     yaw: float | None = None,
     roll: float | None = None,
+    pitch: float | None = None,
     face_scale: float | None = None,
+    eye_px: float | None = None,
     mouth_box: list[float] | None = None,
 ) -> dict:
     return {
@@ -51,7 +55,9 @@ def _quality(
         "sharpness": sharpness,
         "yaw": yaw,
         "roll": roll,
+        "pitch": pitch,
         "face_scale": face_scale,
+        "eye_px": eye_px,
         "mouth_box": mouth_box,
     }
 
@@ -79,7 +85,12 @@ def track_with_quality(mesh, jpeg, ms):
         return (
             None,
             "请靠近镜头",
-            _quality(ok=False, issues=["too_far"], face_scale=round(face_scale, 3)),
+            _quality(
+                ok=False,
+                issues=["too_far"],
+                face_scale=round(face_scale, 3),
+                eye_px=round(eye, 1),
+            ),
         )
 
     lips = pts[8:28]
@@ -99,6 +110,7 @@ def track_with_quality(mesh, jpeg, ms):
                 ok=False,
                 issues=["mouth_edge"],
                 face_scale=round(face_scale, 3),
+                eye_px=round(eye, 1),
                 mouth_box=mouth_box,
             ),
         )
@@ -114,14 +126,20 @@ def track_with_quality(mesh, jpeg, ms):
     contrast = float(patch.std())
     p64 = cv2.resize(patch, (64, 64), interpolation=cv2.INTER_AREA)
     sharpness = float(cv2.Laplacian(p64, cv2.CV_64F).var())
-    yaw = float(abs(lm[1].x * w - (pts[2, 0] + pts[5, 0]) / 2.0) / eye)
+
+    eye_mid = 0.5 * (pts[2] + pts[5])
+    nose_pt = np.array([lm[1].x * w, lm[1].y * h], dtype=np.float32)
+    chin_pt = np.array([lm[152].x * w, lm[152].y * h], dtype=np.float32)
+    face_h = max(float(np.linalg.norm(chin_pt - eye_mid)), 1.0)
+    yaw = float(abs(nose_pt[0] - eye_mid[0]) / eye)
     roll = float(
         abs(math.degrees(math.atan2(float(pts[5, 1] - pts[2, 1]), float(pts[5, 0] - pts[2, 0]))))
     )
+    pitch = float((nose_pt[1] - eye_mid[1]) / face_h)
 
     issues: list[str] = []
     hints: list[str] = []
-    if eye < max(36.0, 0.095 * min(h, w)):
+    if eye < max(52.0, 0.11 * min(h, w)):
         issues.append("too_far")
         hints.append("请稍微靠近镜头")
     if yaw > 0.24:
@@ -130,6 +148,12 @@ def track_with_quality(mesh, jpeg, ms):
     if roll > 15.0:
         issues.append("roll")
         hints.append("请摆正头部")
+    if pitch < 0.20:
+        issues.append("pitch")
+        hints.append("请抬高镜头至与视线平齐")
+    elif pitch > 0.54:
+        issues.append("pitch")
+        hints.append("请正视镜头")
     if brightness < 45.0:
         issues.append("too_dark")
         hints.append("请增加面部光线")
@@ -152,7 +176,9 @@ def track_with_quality(mesh, jpeg, ms):
         sharpness=round(sharpness, 1),
         yaw=round(yaw, 3),
         roll=round(roll, 1),
+        pitch=round(pitch, 3),
         face_scale=round(face_scale, 3),
+        eye_px=round(eye, 1),
         mouth_box=mouth_box,
     )
     motion = np.linalg.norm(pts[28::2] - pts[29::2], axis=1) / eye
@@ -229,8 +255,26 @@ def stabilize_exposure(rois):
     return rois
 
 
+def speech_active_end(frames) -> float | None:
+    """Return last timestamp (ms) with sustained mouth-aperture activity."""
+    if len(frames) < 2:
+        return None
+    motions = np.stack([f.motion for f in frames]).astype(np.float64)
+    times = np.array([f.ms for f in frames], dtype=np.float64)
+    active_end = None
+    left = 0
+    for i in range(len(frames)):
+        while times[i] - times[left] > 135.0:
+            left += 1
+        if i > left:
+            change = np.ptp(motions[left : i + 1], axis=0)
+            if float(np.max(change * MOTION_WEIGHTS)) >= 0.014:
+                active_end = float(times[i])
+    return active_end
+
+
 def sample_clip(frames, duration=3000, *, free=False):
-    """Distinguish capture failures from valid but hard-to-recognize speech."""
+    """Distinguish capture failures from valid speech; protect Word 6 via conditional post-roll."""
     min_decode = 18 if free else round(duration * 0.012)
     if len(frames) < min_decode:
         return None, "有效画面不足，请正对镜头并保持嘴部可见"
@@ -252,7 +296,15 @@ def sample_clip(frames, duration=3000, *, free=False):
         end = max(start + (FRAMES - 1) * STEP_MS, times[-1])
         target = np.linspace(start, end, FRAMES)
     else:
-        target = np.arange(FRAMES) * (duration / FRAMES)
+        win_end = float(duration)
+        # Only extend past `duration` when post-roll frames exist AND active speech
+        # extends past 2500ms (scaled for 3600ms slow pace). Never trim leading silence.
+        tail_gate = float(duration) * (2500.0 / 3000.0)
+        if times[-1] > duration:
+            active_end = speech_active_end(frames)
+            if active_end is not None and active_end > tail_gate:
+                win_end = min(float(times[-1]), max(float(duration), active_end + 500.0))
+        target = np.arange(FRAMES, dtype=np.float64) * (win_end / FRAMES)
     try:
         aligned = aligned_rois(frames)
     except (cv2.error, ValueError):
@@ -291,7 +343,7 @@ class Endpoint:
         self.frames.append(obs)
         recent = [f.motion for f in reversed(self.frames) if ms - f.ms <= 135]
         change = np.ptp(recent, axis=0)
-        active = max(change * [1, 0.65, 0.8, 1]) >= 0.014
+        active = float(np.max(change * MOTION_WEIGHTS)) >= 0.014
         self.votes.append(active)
         if self.start is None and sum(self.votes) >= 3:
             self.start = ms - 100

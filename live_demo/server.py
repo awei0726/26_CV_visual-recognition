@@ -1,319 +1,393 @@
-import argparse, asyncio, base64, sys, time
-from collections import deque
+"""Local-only TF4 demo. Run from the repository root with Python 3.11."""
+
+# ruff: noqa: E402 - load repository modules when run as a script.
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import struct
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import cv2, numpy as np, torch
-from aiohttp import web, WSMsgType
+
+import cv2
+import numpy as np
+import torch
+from aiohttp import WSMsgType, web
 from mediapipe.python.solutions.face_mesh import FaceMesh
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 ASSETS = ROOT / "output/live-assets"
 sys.path.insert(0, str(ROOT))
+
+from live_demo.adapt import MIN_SHOTS, Personal, optimize_cpu
+from live_demo.capture import Endpoint, sample_clip, track_with_quality
 from student.tf4 import StudentCTripleKD
-from student.student_d import normalize_per_clip, greedy_decode_batch
-from student.tf4_utils import GridCorrector, build_slot_vocab, read_jsonl
-from student.roi88 import FM_ALL28_IDX, MEAN_FACE_PATH, IBUG_STABLE_IDX, cut_patch_safe
+from student.tf4_utils import GridCorrector, build_slot_vocab, edit_distance, read_jsonl
 
-cv2.setNumThreads(1)
-torch.set_num_threads(4)
-net = StudentCTripleKD().eval()
-net.load_state_dict(
-    torch.load(ROOT / "models/tf4/final.pt", map_location="cpu", weights_only=True)[
-        "model"
-    ]
-)
-grammar = GridCorrector(
-    build_slot_vocab(read_jsonl(ROOT / "data/tf4/grid_train.jsonl"))[0]
-)
-reference = np.load(MEAN_FACE_PATH)[list(IBUG_STABLE_IDX)].astype("f")
-worker = ThreadPoolExecutor(1)
+LOG = logging.getLogger(__name__)
+PREVIEW = 0xFFFFFFFF
+FILES = {
+    "/sample.mp4": ASSETS / "sample.mp4",
+    "/poster.jpg": ASSETS / "poster.jpg",
+    "/demo.js": HERE / "demo.js",
+    "/demo.css": HERE / "demo.css",
+    "/fonts/inter-latin-400-normal.woff2": HERE / "fonts/inter-latin-400-normal.woff2",
+    "/fonts/inter-latin-700-normal.woff2": HERE / "fonts/inter-latin-700-normal.woff2",
+}
+DEFAULT_THREADS = min(6, os.cpu_count() or 1)
 
 
-@torch.inference_mode()
-def infer(arr, mode):
-    start = time.perf_counter()
-    v = torch.from_numpy(arr)[None, :, None].float() / 255
-    mask = torch.ones(1, len(arr), dtype=torch.bool)
-    h = net.encoder.encode(normalize_per_clip(v, mask), mask)
-    if mode == "ctc":
-        text = grammar.decode(net.encoder.ctc_head(h)[0].numpy())
-    else:
-        text = greedy_decode_batch(net.decoder, net.decoder.project_memory(h), ~mask)[0]
-    return text, round((time.perf_counter() - start) * 1000)
+def load_model(threads=DEFAULT_THREADS):
+    cv2.setNumThreads(1)
+    torch.set_num_threads(threads)
+    net = StudentCTripleKD()
+    state = torch.load(
+        ROOT / "models/tf4/final.pt", map_location="cpu", weights_only=True
+    )
+    net.load_state_dict(state["model"])
+    slots = build_slot_vocab(read_jsonl(ROOT / "data/tf4/grid_train.jsonl"))[0]
+    return optimize_cpu(net), slots
 
 
-class Stream:
-    def __init__(self):
-        self.frames = deque(maxlen=75)
-        self.motion = deque(maxlen=4)
-        self.votes = deque(maxlen=5)
-        self.points = deque(maxlen=7)
-        self.start = self.last = None
-        self.pending = None
-        self.n = 0
-        self.prev = None
-        self.missing = 0
-        self.epoch = 0
+class Session:
+    """A single socket owns all camera state, the replay buffer and the score log."""
 
-    def track(self, mesh, data):
-        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            return None
-        h, w = img.shape[:2]
-        faces = mesh.process(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)).multi_face_landmarks
-        if not faces:
-            return None
-        lm = faces[0].landmark
-
-        def pt(i):
-            return np.array([lm[i].x * w, lm[i].y * h], dtype="f")
-
-        def dist(i, j):
-            return float(np.linalg.norm(pt(i) - pt(j)))
-
-        pts = np.array([pt(i) for i in FM_ALL28_IDX])
-        eye = dist(33, 263)
-        if eye < 24:
-            return None
-        self.points.append(pts)
-        # Causal smoothing, aligned to current face position.
-        avg = np.mean(self.points, axis=0)
-        avg += pts.mean(0) - avg.mean(0)
-        M = cv2.estimateAffinePartial2D(avg[:8], reference, method=cv2.LMEDS)[0]
-        if M is None:
-            return None
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        warp = cv2.warpAffine(gray, M, (256, 256), borderMode=cv2.BORDER_CONSTANT)
-        roi = cut_patch_safe(warp, avg[8:] @ M[:, :2].T + M[:, 2])[4:92, 4:92].copy()
-        shape = np.array([dist(13, 14), dist(61, 291), dist(0, 17), dist(82, 87)]) / eye
-        box = cv2.boundingRect(pts[8:])
-        return roi, shape, [a / b for a, b in zip(box, [w, h, w, h])]
-
-    def step(self, obs):
-        if obs is None:
-            self.missing += 1
-            if self.missing == 5:
-                old = self.epoch
-                self.__init__()
-                self.epoch = old + 1
-            return {"state": "未检测到正脸", "face": False}, False
-        self.missing = 0
-        roi, shape, box = obs
-        self.frames.append(roi)
-        self.motion.append(shape)
-        self.n += 1
-        n = self.n
-        score = (
-            float(max(np.ptp(self.motion, axis=0) * [1, 0.65, 0.8, 1]))
-            if len(self.motion) == 4
-            else 0
+    def __init__(self, model, slots, trainer=None, *, enable_adabn=True):
+        self._model = model
+        self.slots = slots
+        self.person = Personal(
+            model, GridCorrector(slots), trainer, enable_adabn=enable_adabn
         )
-        active = score >= 0.014
-        self.votes.append(active)
-        if self.start is None and sum(self.votes) >= 3:
-            self.start = n - 3
-            self.last = n
-        if self.start is not None:
-            if active:
-                self.last = n
-            if n - self.last >= 9:
-                if self.last - self.start >= 21:
-                    self.pending = n + (-n % 5)
-                self.start = None
-                self.votes.clear()
-        state = "确认中" if self.pending else "说话中" if self.start else "等待说话"
-        msg = dict(
-            face=True,
-            state=state,
-            score=score,
-            box=box,
-            n=n,
-            roi=base64.b64encode(cv2.imencode(".jpg", roi)[1]).decode(),
-        )
-        return msg, n % 5 == 0 and n >= 25 and (
-            self.start is not None or self.pending is not None
+        self.records = []
+        self.endpoint = Endpoint()
+        self.mode = "guided"
+        self.frames = None
+        self.duration = 3000
+        self.retry = False
+        self.last_ms = -1
+        self.sequence = 0
+
+    def summary(self):
+        self.person.poll()
+        count = len(self.records)
+        total_words = sum(row["words"] for row in self.records)
+        base_errors = sum(row["base_errors"] for row in self.records)
+        fewshot_errors = sum(row["errors"] for row in self.records)
+        if total_words > 0:
+            base_wer = round(base_errors * 100.0 / total_words, 4)
+            fewshot_wer = round(fewshot_errors * 100.0 / total_words, 4)
+            delta_wer = round(fewshot_wer - base_wer, 4)
+        else:
+            base_wer = fewshot_wer = delta_wer = None
+        return dict(
+            count=count,
+            total_words=total_words,
+            base_errors=base_errors,
+            fewshot_errors=fewshot_errors,
+            base_wer=base_wer,
+            fewshot_wer=fewshot_wer,
+            delta_wer=delta_wer,
+            adapted=self.person.is_adapted,
+            shots=self.person.shots,
+            adapt_state=self.person.state,
+            min_shots=MIN_SHOTS,
         )
 
-    def accept(self, t, text, ms):
-        stable = bool(self.prev and 0 < t - self.prev[0] <= 10 and self.prev[1] == text)
-        self.prev = (t, text)
-        msg = dict(text=text, ms=ms, stable=stable)
-        if self.pending and t >= self.pending:
-            if stable and t <= self.pending + 15:
-                msg["final"] = True
-                self.pending = None
-            elif t >= self.pending + 15:
-                msg["reject"] = True
-                self.pending = None
-        return msg
+    def select(self, mode, sequence):
+        if mode not in ("guided", "free", "sample"):
+            raise ValueError("Invalid mode")
+        self.mode, self.sequence = mode, sequence
+        self.person.discard()
+        self.frames = None
+        self.retry = False
+        self.endpoint.clear()
+        self.last_ms = -1
+
+    def start(self, duration):
+        if (
+            self.mode != "guided"
+            or self.frames is not None
+            or self.person.pending is not None
+        ):
+            raise ValueError("Cannot start recording")
+        if duration not in (3000, 3600):
+            raise ValueError("Invalid duration")
+        self.frames = []
+        self.duration = duration
+        self.last_ms = -1
+        self.retry = False
+
+    def add(self, obs, ms):
+        if ms == PREVIEW or ms <= self.last_ms:
+            return None
+        self.last_ms = ms
+        if self.mode != "guided":
+            return self.endpoint.step(obs, ms)
+        if obs is not None and self.frames is not None and ms < self.duration:
+            if len(self.frames) < 110:
+                self.frames.append(obs)
+        return None
+
+    def recognize(self, frames):
+        t0 = time.perf_counter()
+        guided = self.mode == "guided"
+        clip, hint = sample_clip(frames, self.duration, free=not guided)
+        if clip is None:
+            self.retry = guided
+            return dict(type="retry", message=hint)
+        # Demo playback uses the frozen base network and cannot touch a user's record.
+        if self.mode == "sample":
+            sample_person = Personal(
+                self._model, self.person.grammar, enable_adabn=False
+            )
+            pred = sample_person.predict_pair(clip.roi, trainable=False, guided=False)
+            adapted = False
+        else:
+            pred = self.person.predict_pair(
+                clip.roi, trainable=clip.trainable, guided=guided
+            )
+            adapted = pred.adapted
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return dict(
+            type="result",
+            text=pred.text,
+            base_text=pred.base,
+            adapted=adapted,
+            shots=self.person.shots,
+            adapt_state=self.person.state,
+            latency_ms=latency_ms,
+        )
+
+    def confirm(self, label, missed=False):
+        words = label.split(" ")
+        if (
+            self.mode != "guided"
+            or len(words) != len(self.slots)
+            or not all(w in s for w, s in zip(words, self.slots))
+            or any(row["reference"] == label for row in self.records)
+        ):
+            raise ValueError("Invalid prompt")
+        if missed:
+            if not self.retry:
+                raise ValueError("No missing result")
+            text = ""
+            base_text = ""
+            errors = len(words)
+            base_errors = len(words)
+            adapted = self.person.is_adapted
+        else:
+            if self.person.pending is None:
+                raise ValueError("No pending prediction")
+            pend = self.person.pending
+            text = pend.text
+            base_text = pend.base
+            adapted = pend.adapted
+            errors = edit_distance(words, text.split())
+            base_errors = edit_distance(words, base_text.split())
+            self.person.learn(label)
+        self.retry = False
+        row = dict(
+            reference=label,
+            text=text,
+            errors=errors,
+            base_text=base_text,
+            base_errors=base_errors,
+            words=len(words),
+            adapted=bool(adapted),
+            missed=bool(missed),
+        )
+        self.records.append(row)
+        return row
+
+    def undo(self):
+        if (
+            self.frames is not None
+            or self.person.pending is not None
+            or not self.records
+        ):
+            raise ValueError("Cannot undo now")
+        row = self.records.pop()
+        if not row["missed"] and row["text"]:
+            self.person.forget(row["reference"])
+        self.person.base_errors_total = sum(
+            r["base_errors"] for r in self.records if not r["missed"]
+        )
+        self.person.base_words_total = sum(
+            r["words"] for r in self.records if not r["missed"]
+        )
+
+    def clear(self):
+        self.select("guided", self.sequence)
+        self.records.clear()
+        self.person.cancel()
 
 
-async def socket(req):
-    if req.headers.get("Origin") != "http://" + req.host:
-        raise web.HTTPForbidden()
-    ws = web.WebSocketResponse(max_msg_size=524288)
-    await ws.prepare(req)
-    loop = asyncio.get_running_loop()
-    mode = "att" if req.query.get("mode") == "att" else "ctc"
-    stream = Stream()
-    queue = asyncio.Queue(maxsize=1)
-    mesh = FaceMesh(min_detection_confidence=0.4, min_tracking_confidence=0.4)
+class Demo:
+    def __init__(self, model, slots):
+        self.model, self.slots = model, slots
+        self.inference = ThreadPoolExecutor(1, thread_name_prefix="recognize")
+        self.trainer = ThreadPoolExecutor(1, thread_name_prefix="update")
 
-    async def predict(epoch, t, frames):
+    async def startup(self, app):
+        person = Personal(self.model, GridCorrector(self.slots), enable_adabn=False)
+        await asyncio.get_running_loop().run_in_executor(
+            self.inference,
+            lambda: person.predict(
+                np.zeros((75, 88, 88), np.uint8), trainable=False, guided=False
+            ),
+        )
+
+    async def cleanup(self, app):
+        for pool in (self.inference, self.trainer):
+            pool.shutdown(cancel_futures=True)
+
+    async def socket(self, request):
+        if request.headers.get("Origin") != "http://" + request.host:
+            raise web.HTTPForbidden()
+        ws = web.WebSocketResponse(max_msg_size=524288, heartbeat=25)
+        await ws.prepare(request)
+        loop = asyncio.get_running_loop()
+        session = Session(self.model, self.slots, self.trainer)
+
+        async def send(**payload):
+            await ws.send_json(dict(seq=session.sequence, **payload))
+
+        async def recognize(frames):
+            try:
+                result = await loop.run_in_executor(
+                    self.inference, session.recognize, frames
+                )
+            except Exception:
+                LOG.exception("Recognition failed")
+                session.person.discard()
+                result = dict(type="retry", message="这次未能完成识别，请重试")
+                session.retry = session.mode == "guided"
+            await send(**result)
+
         try:
-            text, ms = await loop.run_in_executor(worker, infer, frames, mode)
-            if epoch == stream.epoch and not ws.closed:
-                await ws.send_json(stream.accept(t, text, ms))
-        except Exception:
-            if not ws.closed:
-                await ws.send_json({"error": "推理失败，请重新启动识别"})
-
-    async def consume():
-        while True:
-            await predict(*(await queue.get()))
-
-    task = asyncio.create_task(consume())
-    try:
-        await ws.send_json({"ready": True})
-        async for m in ws:
-            if m.type != WSMsgType.BINARY:
-                break
-            obs = await asyncio.to_thread(stream.track, mesh, m.data)
-            result, run = stream.step(obs)
-            await ws.send_json(result)
-            if run:
-                if queue.full():
-                    queue.get_nowait()
-                queue.put_nowait((stream.epoch, stream.n, np.stack(stream.frames)))
-    finally:
-        if task:
-            task.cancel()
-        mesh.close()
-    return ws
-
-
-@web.middleware
-async def local(req, handler):
-    if req.host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
-        raise web.HTTPForbidden()
-    return await handler(req)
-
-
-app = web.Application(middlewares=[local])
+            with FaceMesh(
+                min_detection_confidence=0.4, min_tracking_confidence=0.4
+            ) as mesh:
+                await send(type="ready", slots=self.slots, summary=session.summary())
+                async for message in ws:
+                    if message.type == WSMsgType.BINARY:
+                        if len(message.data) < 5:
+                            raise ValueError("Empty frame")
+                        ms = struct.unpack_from("<I", message.data)[0]
+                        obs, hint, quality = await asyncio.to_thread(
+                            track_with_quality, mesh, message.data[4:], ms
+                        )
+                        frames = session.add(obs, ms)
+                        if session.person.poll():
+                            await send(type="adapt", summary=session.summary())
+                        await send(
+                            type="frame",
+                            face=obs is not None,
+                            hint=hint,
+                            speaking=session.endpoint.start is not None,
+                            quality=quality,
+                        )
+                        if frames:
+                            await recognize(frames)
+                        continue
+                    if message.type != WSMsgType.TEXT:
+                        break
+                    data = json.loads(message.data)
+                    if not isinstance(data, dict) or type(data.get("seq")) is not int:
+                        raise ValueError("Invalid message")
+                    op = data["op"]
+                    if op == "mode":
+                        session.select(data["mode"], data["seq"])
+                    elif data["seq"] != session.sequence:
+                        continue
+                    elif op == "begin":
+                        session.start(data["duration"])
+                    elif op == "end" and session.frames is not None:
+                        frames, session.frames = session.frames, None
+                        await recognize(frames)
+                    elif op == "flush" and session.mode == "sample":
+                        if session.endpoint.start is not None:
+                            await recognize(list(session.endpoint.frames))
+                        session.endpoint.clear()
+                        await send(type="finished")
+                    elif op in ("accept", "miss"):
+                        row = session.confirm(data["label"], missed=op == "miss")
+                        await send(
+                            type="accepted", row=row, summary=session.summary()
+                        )
+                    elif op == "undo":
+                        session.undo()
+                        await send(type="undone", summary=session.summary())
+                    elif op == "reset":
+                        session.clear()
+                        await send(type="cleared", summary=session.summary())
+                    else:
+                        raise ValueError("Invalid action")
+        except (KeyError, ValueError, TypeError):
+            await ws.close(code=1008, message=b"Invalid session action")
+        except ConnectionResetError:
+            pass
+        finally:
+            session.clear()
+        return ws
 
 
 async def asset(req):
-    if req.path == "/":
+    if req.path in ("/", "/ktv"):
         page = (HERE / "index.html").read_text(encoding="utf-8")
         if not (ASSETS / "sample.mp4").is_file():
-            page = page.replace('poster="/poster.jpg"', "").replace(
-                'data-sample="yes"', 'data-sample="no"'
+            page = page.replace('data-sample="yes"', 'data-sample="no"')
+        if not all(FILES[k].is_file() for k in ("/sample.mp4", "/poster.jpg")):
+            page = page.replace('<img src="/poster.jpg" alt="">', "")
+        return web.Response(text=page, content_type="text/html")
+    path = FILES[req.path]
+    if not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path)
+
+
+def create_app(port=8765, threads=DEFAULT_THREADS):
+    @web.middleware
+    async def local(req, handler):
+        if req.host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            raise web.HTTPForbidden()
+        response = await handler(req)
+        if not response.prepared:
+            response.headers.update(
+                {
+                    "Cache-Control": "no-store",
+                    "Permissions-Policy": "camera=(self), microphone=()",
+                    "X-Frame-Options": "DENY",
+                    "X-Content-Type-Options": "nosniff",
+                }
             )
-        return web.Response(
-            text=page, content_type="text/html", headers={"Cache-Control": "no-store"}
-        )
-    return web.FileResponse(
-        {
-            "/sample.mp4": ASSETS / "sample.mp4",
-            "/poster.jpg": ASSETS / "poster.jpg",
-        }[req.path]
-    )
+        return response
 
+    app = web.Application(middlewares=[local])
+    demo = Demo(*load_model(threads))
+    app.on_startup.append(demo.startup)
+    app.on_cleanup.append(demo.cleanup)
+    for path in ("/", "/ktv", *FILES):
+        app.router.add_get(path, asset)
+    app.router.add_get("/guided", demo.socket)
+    return app
 
-for path in ["/", "/sample.mp4", "/poster.jpg"]:
-    app.router.add_get(path, asset)
-app.router.add_get("/live", socket)
-
-
-async def guided(req):
-    if req.headers.get("Origin") != "http://" + req.host:
-        raise web.HTTPForbidden()
-    from adapt import Personal, sample_clip
-    import struct
-
-    loop = asyncio.get_running_loop()
-    ws = web.WebSocketResponse(max_msg_size=524288)
-    await ws.prepare(req)
-    person = Personal(net, grammar)
-    tracker = Stream()
-    frames = None
-    slots = build_slot_vocab(read_jsonl(ROOT / "data/tf4/grid_train.jsonl"))[0]
-    with FaceMesh(min_detection_confidence=0.4, min_tracking_confidence=0.4) as mesh:
-        await ws.send_json(dict(type="ready", slots=slots))
-        async for m in ws:
-            if m.type == WSMsgType.BINARY:
-                if len(m.data) < 5:
-                    break
-                timestamp = struct.unpack("<I", m.data[:4])[0]
-                obs = await asyncio.to_thread(tracker.track, mesh, m.data[4:])
-                if (
-                    obs is not None
-                    and frames is not None
-                    and timestamp < 3000
-                    and len(frames) < 100
-                ):
-                    frames.append((timestamp, obs[0], obs[1]))
-                await ws.send_json(dict(type="frame", box=obs[2] if obs else None))
-            elif m.type == WSMsgType.TEXT:
-                if m.data == "begin" and frames is None and person.pending is None:
-                    frames = []
-                elif m.data == "end" and frames is not None:
-                    arr, err = sample_clip(frames)
-                    frames = None
-                    if err:
-                        await ws.send_json(dict(type="retry", message=err))
-                    else:
-                        start = time.perf_counter()
-                        result = await loop.run_in_executor(worker, person.predict, arr)
-                        await ws.send_json(
-                            dict(
-                                type="result",
-                                **result,
-                                ms=round((time.perf_counter() - start) * 1000),
-                            )
-                        )
-                elif m.data == "discard":
-                    person.pending = None
-                    frames = None
-                    await ws.send_json(dict(type="discarded"))
-                elif m.data.startswith("accept ") and person.pending is not None:
-                    label = m.data[7:]
-                    words = label.split(" ")
-                    if (
-                        len(words) != 6
-                        or not all(w in s for w, s in zip(words, slots))
-                        or label in person.seen
-                    ):
-                        break
-                    start = time.perf_counter()
-                    await loop.run_in_executor(worker, person.learn, label)
-                    await ws.send_json(
-                        dict(
-                            type="accepted",
-                            shots=person.shots,
-                            count=len(person.samples),
-                            ms=round((time.perf_counter() - start) * 1000),
-                        )
-                    )
-                else:
-                    break
-            else:
-                break
-    return ws
-
-
-async def karaoke_page(req):
-    return web.FileResponse(HERE / "ktv.html", headers={"Cache-Control": "no-store"})
-
-
-app.router.add_get("/ktv", karaoke_page)
-app.router.add_get("/guided", guided)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
-    port = parser.parse_args().port
-    worker.submit(infer, np.zeros((75, 88, 88), np.uint8), "ctc").result()
-    worker.submit(infer, np.zeros((75, 88, 88), np.uint8), "att").result()
-    web.run_app(app, host="127.0.0.1", port=port, access_log=None)
+    parser.add_argument("--threads", type=int, default=DEFAULT_THREADS)
+    args = parser.parse_args()
+    if not 1 <= args.threads <= 64 or not 1 <= args.port <= 65535:
+        parser.error("Use 1 to 64 CPU threads and a valid port")
+    web.run_app(
+        create_app(args.port, args.threads),
+        host="127.0.0.1",
+        port=args.port,
+        access_log=None,
+    )

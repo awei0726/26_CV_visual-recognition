@@ -81,3 +81,5 @@ python -m analysis.report
 [补充实验：配对检验、Oracle、历史 KD、CKA、线性探针与视觉时序预算](p0/README.md)
 
 [P1 分析 · 词置信度、时序对齐、视觉鲁棒性与个人适配](p1/README.md)
+
+[StudentC-TF4 主模型实验分析与局限（P0、P1）](audit/README.md)

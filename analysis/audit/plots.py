@@ -107,7 +107,8 @@ c.set_xticks(range(5), speakers + ["All"])
 c.axhline(0, color="black", lw=0.7)
 c.set_title("TF4 / target WER change (pp, lower is better)")
 c.legend()
-left = np.zeros(3)
+cpu_names = ["Teacher", "TF4"]
+left = np.zeros(len(cpu_names))
 with (P / "cpu.csv").open("w", newline="") as f:
     w = csv.writer(f)
     parts = "read mesh crop setup forward decode".split()
@@ -141,8 +142,10 @@ with (P / "cpu.csv").open("w", newline="") as f:
     for k, color in zip(
         parts, ["#4e7894", "#86b8ba", "#d3af78", "#cccccc", "#cc4426", "#182f42"]
     ):
-        x = np.array([values(select(latency, model=name), k).mean() for name in names])
-        d.barh(names, x, left=left, label=k, color=color)
+        x = np.array(
+            [values(select(latency, model=name), k).mean() for name in cpu_names]
+        )
+        d.barh(cpu_names, x, left=left, label=k, color=color)
         left += x
 a.set(title="Gaussian pixel noise / WER (%)", xlabel="Standard deviation")
 a.legend()
@@ -151,3 +154,28 @@ b.set_title("5-frame mask / WER increase (pp)")
 d.set_title("CPU per clip / mean milliseconds")
 d.legend(ncol=3, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.12))
 fig.savefig(P / "deployment.png", dpi=150)
+
+# Keep the ROI benchmark separate from the historical video timings.
+roi = read("cpu_roi")
+fig, ax = plt.subplots(figsize=(8, 3), layout="constrained")
+ids = []
+for j, model in enumerate(["Teacher", "TF4-original"]):
+    clips = select(roi, model=model)
+    ids.append([row["id"] for row in clips])
+    durations = values(clips, "total_ms")
+    stats = [*np.percentile(durations, [50, 95]), durations.mean()]
+    bars = ax.barh(
+        np.arange(3) + (j - 0.5) * 0.36, stats, 0.34, label=model, color=colors[j]
+    )
+    ax.bar_label(bars, fmt="%.2f", padding=4)
+assert ids[0] == ids[1] and len(set(ids[0])) == 100
+ax.set_yticks(range(3), ["P50", "P95", "Mean"])
+ax.invert_yaxis()
+ax.set(
+    xlim=(0, 570),
+    xlabel="Milliseconds per 75-frame clip",
+    title="GRID   /   CPU latency from mouth ROI to text",
+)
+ax.legend(frameon=False, loc="lower right")
+ax.spines[["top", "right"]].set_visible(False)
+fig.savefig(P / "cpu_roi.png", dpi=150)

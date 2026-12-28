@@ -1,5 +1,7 @@
 # GRID 视觉唇语识别 · StudentC-TF4
 
+[GRID 实验分析总报告](analysis/README.md) · 架构与模块预算、TF4 蒸馏消融、错误分析、说话人适配和 CPU 部署
+
 **展示模型采用新管线的 StudentC-TF4**。从单人正脸视频识别 GRID 六词指令。OpenCV 读取完整视频，MediaPipe FaceMesh 对齐嘴部，88×88 灰度帧经残差 CNN、空间注意力、四层 TCN 和四层 Transformer 编码，再由 CTC 或两层注意力解码器输出文字。推理参数 3,152,115，约为 Teacher 的 6.0%。本模型限定于 GRID 语法和词表。
 
 ## 实时摄像头与随机跟读

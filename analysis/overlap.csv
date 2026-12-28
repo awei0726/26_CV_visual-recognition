@@ -1,0 +1,5 @@
+student,group,correct,student_only,teacher_only,both,same_wrong
+TF4,all,21483,1291,357,869,680
+TF4,letter,2632,730,137,501,328
+D,all,21625,1149,335,891,715
+D,letter,2721,641,167,471,310
